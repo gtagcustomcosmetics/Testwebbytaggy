@@ -501,6 +501,14 @@ const cyl=(a,b,h,m,seg=24,open=false)=>new THREE.Mesh(new THREE.CylinderGeometry
 const ball=(r,m)=>new THREE.Mesh(new THREE.SphereGeometry(r,16,12),m);
 const dome=(r,m)=>new THREE.Mesh(new THREE.SphereGeometry(r,20,12,0,PI*2,0,PI/2),m);
 const at=(o,x,y,z)=>{o.position.set(x,y,z);return o};
+// Ski Mask + Ball Cap come from GLB files in the Cosmetics folder (optional: if one fails to load, that hat is just empty)
+const loadHat=f=>new GLTFLoader().loadAsync('Cosmetics/'+f).catch(e=>{console.warn(f+' failed to load',e);return null});
+const [skiGltf,capGltf]=await Promise.all([loadHat('SKIMASK.glb'),loadHat('ballcap.glb')]);
+const glbHat=(gltf,m)=>{const g=new THREE.Group();if(!gltf)return g;
+  m.side=THREE.DoubleSide; // takes the hat colour like the other hats
+  const o=gltf.scene.clone(true);o.traverse(c=>{if(c.isMesh){c.geometry=c.geometry.clone();c.material=m}});g.add(o);return g};
+// where each sits on the head bone: raise y if it's too low, raise z to move it forward
+const SKI_POS={x:0,y:0.155,z:0.02},CAP_POS={x:0,y:0.267,z:0.03};
 const hatDefs=[
  ['None',null],
  ['Top Hat',m=>{const g=new THREE.Group();g.add(at(cyl(.115,.115,.2,m),0,.1,0),at(cyl(.19,.19,.015,m),0,.008,0),at(cyl(.118,.118,.04,MT(0x111111)),0,.04,0));return g}],
@@ -529,7 +537,9 @@ const hatDefs=[
       const pad=at(cyl(.055,.055,.074,MT(0x596273)),x,-.005,.012);pad.rotation.z=Math.PI/2;g.add(pad);
       g.add(at(ball(.018,m),x,-.005,.052));
     }
-    return g}]
+    return g}],
+ ['Ski Mask',m=>glbHat(skiGltf,m),SKI_POS],
+ ['Ball Cap',m=>glbHat(capGltf,m),CAP_POS]
 ];
 // Headphone placement is adjustable per player on this device. Other hats keep their original attachment.
 // One shared placement used for EVERY player (local + remote) so headphones look identical on all screens.
@@ -539,7 +549,7 @@ function setHat(g,hi,ci){
   if(g.hatObj){g.rig.head.remove(g.hatObj);g.hatObj=null;g.spin=null}
   if(hatDefs[hi]&&hatDefs[hi][1]){
     g.hatObj=hatDefs[hi][1](MT(COLS[ci]));g.spin=g.hatObj.userData.spin||null;
-    const pos=hi===10?HEADPHONE_DEFAULT:{x:0,y:0.285,z:0.03};
+    const pos=hi===10?HEADPHONE_DEFAULT:(hatDefs[hi][2]||{x:0,y:0.285,z:0.03});
     at(g.hatObj,pos.x,pos.y,pos.z);g.rig.head.add(g.hatObj)
   }
 }
@@ -1896,7 +1906,7 @@ const menuIds=['mic','hear','sfx','turn','mode','cam','cos','names','mocap','clo
 const MAIN_BTNS=menuIds.map((id,i)=>({id,x:40,y:58+i*45,w:432,h:40}));
 // cosmetics page: hat thumbnails (5 per row), hat colors, fur colors, back button
 const COS_BTNS=[];
-hatDefs.forEach((h,i)=>COS_BTNS.push({id:'hat:'+i,x:30+(i%6)*80,y:84+Math.floor(i/6)*80,w:72,h:72}));
+hatDefs.forEach((h,i)=>COS_BTNS.push({id:'hat:'+i,x:33+(i%7)*64,y:84+Math.floor(i/7)*66,w:60,h:60}));
 COLS.forEach((c,i)=>COS_BTNS.push({id:'col:'+i,x:52+i*52,y:298,w:44,h:44}));
 FURS.forEach((v,i)=>COS_BTNS.push({id:'fur:'+i,x:25+i*34,y:378,w:30,h:30}));
 COS_BTNS.push({id:'back',x:40,y:420,w:432,h:44});
