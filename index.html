@@ -504,11 +504,11 @@ const at=(o,x,y,z)=>{o.position.set(x,y,z);return o};
 // Ski Mask + Ball Cap come from GLB files in the Cosmetics folder (optional: if one fails to load, that hat is just empty)
 const loadHat=f=>new GLTFLoader().loadAsync('Cosmetics/'+f).catch(e=>{console.warn(f+' failed to load',e);return null});
 const [skiGltf,capGltf]=await Promise.all([loadHat('SKIMASK.glb'),loadHat('ballcap.glb')]);
-const glbHat=(gltf,m)=>{const g=new THREE.Group();if(!gltf)return g;
-  m.side=THREE.DoubleSide; // takes the hat colour like the other hats
-  const o=gltf.scene.clone(true);o.traverse(c=>{if(c.isMesh){c.geometry=c.geometry.clone();c.material=m}});g.add(o);return g};
+const glbHat=(gltf,m)=>{ // m = hat colour; leave it out to keep the file's own colourconst g=new THREE.Group();if(!gltf)return g;
+  if(m)m.side=THREE.DoubleSide;
+  const o=gltf.scene.clone(true);o.traverse(c=>{if(c.isMesh){c.geometry=c.geometry.clone();c.material=m||c.material.clone()}});g.add(o);return g};
 // where each sits on the head bone: raise y if it's too low, raise z to move it forward
-const SKI_POS={x:0,y:0.155,z:0.02},CAP_POS={x:0,y:0.267,z:0.03};
+const SKI_POS={x:0,y:0.175,z:0.035},CAP_POS={x:0,y:0.267,z:0.03};
 const hatDefs=[
  ['None',null],
  ['Top Hat',m=>{const g=new THREE.Group();g.add(at(cyl(.115,.115,.2,m),0,.1,0),at(cyl(.19,.19,.015,m),0,.008,0),at(cyl(.118,.118,.04,MT(0x111111)),0,.04,0));return g}],
@@ -538,7 +538,7 @@ const hatDefs=[
       g.add(at(ball(.018,m),x,-.005,.052));
     }
     return g}],
- ['Ski Mask',m=>glbHat(skiGltf,m),SKI_POS],
+ ['Ski Mask',()=>glbHat(skiGltf),SKI_POS],
  ['Ball Cap',m=>glbHat(capGltf,m),CAP_POS]
 ];
 // Headphone placement is adjustable per player on this device. Other hats keep their original attachment.
