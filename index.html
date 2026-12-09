@@ -816,6 +816,7 @@ function dropRemote(id){const r=remotes.get(id);if(!r)return;scene.remove(r.g.gr
 function netSend(m){if(net)net.conns.forEach(c=>{if(c.open)c.send(m)})}
 // ---------- TEXT CHAT: speech bubbles above the head (PC + Quest), for players without a mic ----------
 // Newest message sits just above the head. A 2nd message pushes the 1st up; a 3rd makes the oldest fade away (max 2 at once).
+const SPK_SIZE=0.5; // speaker icon above the head: width as a fraction of head-bone height
 const CHAT_NEAR=6,CHAT_FADE0=45,CHAT_FADE1=70; // bubbles grow with distance past CHAT_NEAR (so they stay readable), start fading at CHAT_FADE0 and are gone at CHAT_FADE1 (they come back as you get closer)
 const CHAT_MAX=60,CHAT_LIFE=8,CHAT_GAP_MS=1000,CHAT_BW=1.7; // max letters / seconds a bubble stays / min time between messages / bubble width (x head-bone height)
 const isOwner=()=>hasRole('owner',myRoles,myRole);
@@ -853,7 +854,7 @@ function chatBubble(g,txt){
   return b;
 }
 function chatLayout(g,k){ // newest at the bottom (just above the head), older ones stacked above it (k = distance scale)
-  const hs=headSpot(g),H=hs.w/TAG_BILL_W;let y=hs.y+0.08*H;
+  const hs=headSpot(g),H=hs.w/TAG_BILL_W;let y=hs.y+0.08*H+(g.spkA||0)*(SPK_SIZE+0.04)*H*k; // bubbles move up out of the way while the speaker icon shows
   for(let i=g.chat.length-1;i>=0;i--){const b=g.chat[i];b.ty=y;y+=(b.h+0.06*H)*k}
 }
 const _chW=new THREE.Vector3(),_chC=new THREE.Vector3();
@@ -903,20 +904,54 @@ function voidTick(){ // fell out of the map (below the lowest point of it) = res
     const gy=hgt(P.pos.x,P.pos.z,P.pos.y+1.5*SIZE);
     rig.position.set(P.pos.x,(Number.isFinite(gy)?gy:P.pos.y)+0.5*SIZE,P.pos.z);tpOff.set(0,0,0);vrInit=true;vrHave=false;vrBad=false;rig.updateMatrixWorld(true)}
 }
+// ---------- speaker icon above the head while someone is talking ----------
+let _spkTex=null;
+function spkTexture(){
+  if(_spkTex)return _spkTex;
+  const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d');
+  x.fillStyle='rgba(0,0,0,0.7)';x.beginPath();x.arc(64,64,60,0,Math.PI*2);x.fill();
+  x.lineWidth=4;x.strokeStyle='#fff';x.stroke();
+  x.save();x.translate(64,64);x.scale(2,2);lbSpeaker(x,0,0);x.restore(); // same speaker drawing as the leaderboard
+  _spkTex=new THREE.CanvasTexture(c);_spkTex.colorSpace=THREE.SRGBColorSpace;_spkTex.wrapS=THREE.RepeatWrapping; // wrapS so the mirror pass can flip it
+  return _spkTex;
+}
+function spkSet(g,k,df,vis){ // size / place / fade the icon for one viewpoint
+  const sp=g.spk;if(!sp)return;
+  const hs=headSpot(g),H=hs.w/TAG_BILL_W,w=H*SPK_SIZE*k;
+  sp.scale.set(w,w,1);sp.position.set(0,hs.y+0.08*H,0);
+  sp.material.opacity=(g.spkA||0)*df;sp.visible=vis&&df>0&&(g.spkA||0)>0.01;
+}
+function spkTickG(g,talking,vis,dt){
+  if(!g.spk){
+    if(!talking)return;
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:spkTexture(),transparent:true,depthWrite:false,fog:false,opacity:0}));
+    sp.center.set(0.5,0);sp.renderOrder=11;sp.frustumCulled=false;sp.visible=false;g.group.add(sp);g.spk=sp;g.spkA=0;
+  }
+  g.spkA+=((talking?1:0)-g.spkA)*Math.min(1,dt*12);
+  g.group.getWorldPosition(_chW);const dist=_chW.distanceTo(_chC),
+    k=Math.max(1,dist/CHAT_NEAR),df=dist<=CHAT_FADE0?1:dist>=CHAT_FADE1?0:1-(dist-CHAT_FADE0)/(CHAT_FADE1-CHAT_FADE0);
+  spkSet(g,k,df,vis);
+}
 function chatTick(dt){
   chatTickG(P.g,dt,!!P.third); // your own bubbles: seen in third person and in the mirror (not in first person, they'd block your view)
   remotes.forEach((r,id)=>chatTickG(r.g,dt,!mutedIds.has(id)));
+  (renderer.xr.isPresenting?renderer.xr.getCamera():cam).getWorldPosition(_chC);
+  spkTickG(P.g,myTalking,!!P.third,dt); // your own icon: third person, mirror, camera shots (not first person, it would block your view)
+  remotes.forEach((r,id)=>{const v=voiceCalls.get(id);spkTickG(r.g,!!(v&&v.talking)&&!mutedIds.has(id),!mutedIds.has(id),dt)});
 }
 function chatPass(on,showOwn){ // camera captures: size/fade the bubbles from the CAMERA's point of view (on=true), then put them back for the normal view (on=false)
   const ref=on?c2:(renderer.xr.isPresenting?renderer.xr.getCamera():cam);ref.getWorldPosition(_chC);
-  const go=(g,vis)=>{if(!g.chat||!g.chat.length)return;
+  const go=(g,vis)=>{if(!g.spk&&(!g.chat||!g.chat.length))return;
     g.group.getWorldPosition(_chW);const dist=_chW.distanceTo(_chC),k=Math.max(1,dist/CHAT_NEAR),
       df=dist<=CHAT_FADE0?1:dist>=CHAT_FADE1?0:1-(dist-CHAT_FADE0)/(CHAT_FADE1-CHAT_FADE0);
+    spkSet(g,k,df,vis);if(!g.chat||!g.chat.length)return;
     chatLayout(g,k);
     g.chat.forEach(b=>{b.sp.scale.set(b.sw*k,b.h*k,1);b.sp.position.y=on?b.ty:b.y;b.sp.material.opacity=Math.max(0,b.a)*df;b.sp.visible=vis&&df>0&&b.a>0})};
   go(P.g,on?showOwn:!!P.third);remotes.forEach((r,id)=>go(r.g,!mutedIds.has(id)));
 }
 function chatFlip(f){ // mirror pass: flip the text so it reads the right way, and show your own bubbles in the mirror
+  const fs=(g,own)=>{if(!g.spk)return;const m=g.spk.material.map;m.repeat.x=f?-1:1;m.offset.x=f?1:0;if(own)g.spk.visible=(f||!!P.third)&&g.spkA>0.01};
+  fs(P.g,true);remotes.forEach(r=>fs(r.g,false));
   const fl=(g,own)=>{if(!g.chat)return;g.chat.forEach(b=>{const m=b.sp.material.map;m.repeat.x=f?-1:1;m.offset.x=f?1:0;if(own)b.sp.visible=f||!!P.third})};
   fl(P.g,true);remotes.forEach(r=>fl(r.g,false));
 }
