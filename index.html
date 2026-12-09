@@ -140,16 +140,16 @@ try{ccGltf=await new GLTFLoader().loadAsync('CC.glb')}catch(e){console.warn('CC.
 const MapCol=(()=>{
   const CELL=2.5;
   let T=new Float32Array(0),N=0,grid=new Map(),stamp=new Int32Array(0),stampN=0;
-  let qx=0,qy=0,qz=0; // result of closest()
+  let qx=0,qy=0,qz=0,lowY=Infinity; // result of closest() / lowest point of the whole map (for the fall-out-of-the-map respawn)
   const key=(ix,iy,iz)=>((ix+1024)*2048+(iy+1024))*2048+(iz+1024);
-  function setTriangles(arr){T=arr;N=(arr.length/9)|0;stamp=new Int32Array(N);stampN=0;grid=new Map();indexTris(0,N)}
+  function setTriangles(arr){T=arr;N=(arr.length/9)|0;lowY=Infinity;stamp=new Int32Array(N);stampN=0;grid=new Map();indexTris(0,N)}
   function addTriangles(arr){ // add extra solid triangles (world space) after the map was loaded, e.g. the leaderboard
     const nT=new Float32Array(T.length+arr.length);nT.set(T);nT.set(arr,T.length);const from=N;T=nT;N=(T.length/9)|0;stamp=new Int32Array(N);stampN=0;indexTris(from,N)}
   function indexTris(from,to){
     for(let t=from;t<to;t++){
       const o=t*9;
       const x0=Math.min(T[o],T[o+3],T[o+6]),x1=Math.max(T[o],T[o+3],T[o+6]);
-      const y0=Math.min(T[o+1],T[o+4],T[o+7]),y1=Math.max(T[o+1],T[o+4],T[o+7]);
+      const y0=Math.min(T[o+1],T[o+4],T[o+7]),y1=Math.max(T[o+1],T[o+4],T[o+7]);if(y0<lowY)lowY=y0;
       const z0=Math.min(T[o+2],T[o+5],T[o+8]),z1=Math.max(T[o+2],T[o+5],T[o+8]);
       const ix0=Math.floor(x0/CELL),ix1=Math.floor(x1/CELL),iy0=Math.floor(y0/CELL),iy1=Math.floor(y1/CELL),iz0=Math.floor(z0/CELL),iz1=Math.floor(z1/CELL);
       for(let ix=ix0;ix<=ix1;ix++)for(let iy=iy0;iy<=iy1;iy++)for(let iz=iz0;iz<=iz1;iz++){
@@ -245,7 +245,7 @@ const MapCol=(()=>{
     }
     return false;
   }
-  return {setTriangles,addTriangles,pushOut,near,blocked,count:()=>N};
+  return {setTriangles,addTriangles,pushOut,near,blocked,count:()=>N,lowY:()=>lowY};
 })();
 const MAX_SUBSTEPS=40;
 // move `pos` by (dx,dy,dz), never more than a third of the body radius between collision checks so nothing can tunnel
@@ -868,9 +868,53 @@ function chatTickG(g,dt,show){
     if(b.a<=0&&b.fade){g.group.remove(b.sp);b.sp.material.map.dispose();b.sp.material.dispose();g.chat.splice(i,1);continue}
     b.y+=(b.ty-b.y)*Math.min(1,dt*10);b.sp.position.y=b.y;b.sp.scale.set(b.sw*k,b.h*k,1);b.sp.material.opacity=Math.max(0,b.a)*df;b.sp.visible=show&&df>0}
 }
+// ---------- AFK kick + fall-out-of-the-map respawn ----------
+function afkWake(){afk.t=performance.now();if(afk.kicked){afk.kicked=false;try{chatLog('','Welcome back! Rejoining...',true)}catch(e){}try{joinLobby()}catch(e){}}}
+['keydown','mousedown','mousemove','wheel','touchstart','pointerdown'].forEach(ev=>addEventListener(ev,()=>{if(!renderer.xr.isPresenting)afkWake()},{passive:true,capture:true})); // PC: any key / mouse / touch counts
+function afkTick(){
+  let moved=false;
+  if(renderer.xr.isPresenting){ // VR: headset + both hands must stay put (more than 3 cm from where they were last seen = you moved)
+    const xc=renderer.xr.getCamera(),cur=[xc.position,byHand[0]?byHand[0].grip.position:null,byHand[1]?byHand[1].grip.position:null];
+    for(let i=0;i<3;i++){const c=cur[i],r=afk.ref[i];
+      if(!c!==!r)moved=true; // a controller appeared / disappeared
+      else if(c&&r&&c.distanceTo(r)>0.03)moved=true;
+      if(!r&&c)afk.ref[i]=c.clone()}
+    if(moved)for(let i=0;i<3;i++)afk.ref[i]=cur[i]?cur[i].clone():null;
+  }else{ // PC: turning the camera or walking around counts too (on top of the key/mouse events above)
+    afk.ref[0]=afk.ref[1]=afk.ref[2]=null;
+    if(!afk.ppos)afk.ppos=P.pos.clone();
+    if(Math.abs(P.yaw-afk.pyaw)>0.01||Math.abs(P.pitch-afk.ppit)>0.01||P.pos.distanceTo(afk.ppos)>0.05){moved=true;afk.pyaw=P.yaw;afk.ppit=P.pitch;afk.ppos.copy(P.pos)}
+  }
+  if(moved){afkWake();return}
+  if(!afk.kicked&&performance.now()-afk.t>AFK_MS){
+    afk.kicked=true;
+    try{setMenu(false)}catch(e){}
+    try{clearTimeout(joinTimer);resetNet()}catch(e){}
+    setStat('Kicked for being AFK for 10 minutes. Move to rejoin.');
+    try{chatLog('','You were kicked for being AFK (10 min). Move to rejoin.',true)}catch(e){}
+  }
+}
+function voidTick(){ // fell out of the map (below the lowest point of it) = respawn
+  const low=MapCol.lowY();
+  const bad=!Number.isFinite(P.pos.x+P.pos.y+P.pos.z); // NaN position (physics blew up) also respawns
+  if(!bad&&(!Number.isFinite(low)||P.pos.y>low-15))return; // no map loaded yet, or still above the lowest point of it
+  reset();
+  if(renderer.xr.isPresenting){ // VR: put the whole play space back at the spawn, same as when a VR session starts
+    const gy=hgt(P.pos.x,P.pos.z,P.pos.y+1.5*SIZE);
+    rig.position.set(P.pos.x,(Number.isFinite(gy)?gy:P.pos.y)+0.5*SIZE,P.pos.z);tpOff.set(0,0,0);vrInit=true;rig.updateMatrixWorld(true)}
+}
 function chatTick(dt){
   chatTickG(P.g,dt,!!P.third); // your own bubbles: seen in third person and in the mirror (not in first person, they'd block your view)
   remotes.forEach((r,id)=>chatTickG(r.g,dt,!mutedIds.has(id)));
+}
+function chatPass(on,showOwn){ // camera captures: size/fade the bubbles from the CAMERA's point of view (on=true), then put them back for the normal view (on=false)
+  const ref=on?c2:(renderer.xr.isPresenting?renderer.xr.getCamera():cam);ref.getWorldPosition(_chC);
+  const go=(g,vis)=>{if(!g.chat||!g.chat.length)return;
+    g.group.getWorldPosition(_chW);const dist=_chW.distanceTo(_chC),k=Math.max(1,dist/CHAT_NEAR),
+      df=dist<=CHAT_FADE0?1:dist>=CHAT_FADE1?0:1-(dist-CHAT_FADE0)/(CHAT_FADE1-CHAT_FADE0);
+    chatLayout(g,k);
+    g.chat.forEach(b=>{b.sp.scale.set(b.sw*k,b.h*k,1);b.sp.position.y=on?b.ty:b.y;b.sp.material.opacity=Math.max(0,b.a)*df;b.sp.visible=vis&&df>0&&b.a>0})};
+  go(P.g,on?showOwn:!!P.third);remotes.forEach((r,id)=>go(r.g,!mutedIds.has(id)));
 }
 function chatFlip(f){ // mirror pass: flip the text so it reads the right way, and show your own bubbles in the mirror
   const fl=(g,own)=>{if(!g.chat)return;g.chat.forEach(b=>{const m=b.sp.material.map;m.repeat.x=f?-1:1;m.offset.x=f?1:0;if(own)b.sp.visible=f||!!P.third})};
@@ -988,6 +1032,8 @@ function claimHost(){
     hp.on('error',e=>{if(e.type==='unavailable-id'){hp.destroy();setTimeout(()=>{if(HOST_ID===hid&&net&&!net.host&&!net.hostKnown)connectTo(hid)},1500)}});
   },rank===0?300:1500+rank*1500);
 }
+const AFK_MS=10*60*1000; // 10 minutes without moving your head/hands (VR) or touching the controls (PC) = kicked from multiplayer
+const afk={t:performance.now(),kicked:false,ref:[null,null,null],pyaw:0,ppit:0,ppos:null};
 let joinTimer=0;
 const retryJoin=ms=>{clearTimeout(joinTimer);joinTimer=setTimeout(joinLobby,ms)};
 // is this connection id the lobby host? (the host name can be taken over by another player, see claimHost)
@@ -1003,6 +1049,7 @@ function resetNet(){
 // would start a second, separate lobby, so always try to reconnect to the broker.
 function keepBroker(p){p.on('disconnected',()=>setTimeout(()=>{if(!p.destroyed&&p.disconnected){try{p.reconnect()}catch(e){}}},1000))}
 function joinLobby(){
+  if(afk.kicked)return; // kicked for being AFK: stay offline until you move again
   if(amBanned()){setStat('This account is banned from multiplayer');return}
   if(!window.Peer){setStat('Multiplayer library failed to load');return}
   if(net)return;
@@ -2668,11 +2715,15 @@ function renderCam(){
   const hv=hudPlane.visible,mv=menuG.visible,lv=lasers.map(l=>l.visible);
   cm.visible=false;menuG.visible=false;hudPlane.visible=false;lasers.forEach(l=>l.visible=false);
   if(hideHead)setSelfHead(true);
+  const tagWas=P.tag?P.tag.visible:false;
+  if(P.tag&&!cst.firstPerson)P.tag.visible=true; // your own name + chat bubbles show up in photos/clips (not in FIRST mode: there the camera is your own eyes)
+  chatPass(true,!cst.firstPerson);
   // Render the whole capture canvas (960x540 landscape, 540x960 portrait).
   r2.setRenderTarget(null);
   r2.setScissorTest(false);
   r2.setClearColor(0x000000,1);
   r2.render(scene,c2);
+  if(P.tag)P.tag.visible=tagWas;chatPass(false);
   // Preview for the 16:9 screen on the camera model: portrait gets black bars here only, never in the capture.
   pc.fillStyle='#000';pc.fillRect(0,0,960,540);
   if(cst.orientation===0)pc.drawImage(cv2,0,0,960,540);
@@ -2894,7 +2945,7 @@ renderer.setAnimationLoop(()=>{
   blinkTick();const dt=Math.max(1e-4,Math.min(clock.getDelta(),1/30));t+=dt; // never 0 (the first frame) so nothing divides by zero
   try{if(renderer.xr.isPresenting)stepVR(dt);else stepPlayer(dt)}catch(e){reportErr('movement',e)}
   try{if(P.g.spin)P.g.spin.rotation.y+=dt*25;
-  furTick(t);stepRemotes(dt);mocapTick();chatTick(dt);netTick(dt);gameTick(dt);voiceTick();vrMenuTick(dt);camTick(dt);kbTick(dt);lbTick(dt)}catch(e){reportErr('update',e)}
+  voidTick();afkTick();furTick(t);stepRemotes(dt);mocapTick();chatTick(dt);netTick(dt);gameTick(dt);voiceTick();vrMenuTick(dt);camTick(dt);kbTick(dt);lbTick(dt)}catch(e){reportErr('update',e)}
   const f=V(-Math.sin(P.yaw),0,-Math.cos(P.yaw));
   if(renderer.xr.isPresenting){}
   else if(P.third){cam.position.copy(P.pos).addScaledVector(f,-3.2*SIZE).add(V(0,1.4*SIZE,0));cam.lookAt(P.pos)}
