@@ -901,7 +901,7 @@ function voidTick(){ // fell out of the map (below the lowest point of it) = res
   reset();
   if(renderer.xr.isPresenting){ // VR: put the whole play space back at the spawn, same as when a VR session starts
     const gy=hgt(P.pos.x,P.pos.z,P.pos.y+1.5*SIZE);
-    rig.position.set(P.pos.x,(Number.isFinite(gy)?gy:P.pos.y)+0.5*SIZE,P.pos.z);tpOff.set(0,0,0);vrInit=true;rig.updateMatrixWorld(true)}
+    rig.position.set(P.pos.x,(Number.isFinite(gy)?gy:P.pos.y)+0.5*SIZE,P.pos.z);tpOff.set(0,0,0);vrInit=true;vrHave=false;vrBad=false;rig.updateMatrixWorld(true)}
 }
 function chatTick(dt){
   chatTickG(P.g,dt,!!P.third); // your own bubbles: seen in third person and in the mirror (not in first person, they'd block your view)
@@ -1870,6 +1870,7 @@ function stepPlayer(dt){
 const VS=1.4; // VR world scale: makes your real arms reach the ground like a gorilla's
 const grips=[0,1].map(i=>{const g=renderer.xr.getControllerGrip(i);rig.add(g);return g});
 const byHand=[null,null],vrPrev=[null,null],tpOff=V(),_cq=new THREE.Quaternion(),_fw=V(),_rt=V(),_pole=V();
+const vrLastLocal=V(),vrLastWorld=V();let vrBad=false,vrHave=false; // headset-off protection: last good head pose (play-space + world), and whether the headset is currently not being tracked
 let vrInit=false,vrBtn=false,vrStick=false,vrLS=false,vrLF=false,vrLY=false,hudT=0,tpYaw=0,vrYaw=0,headS=1;
 function setHead(sc){P.g.rig.head.scale.setScalar(sc)} // new rig: head bone is n44
 [0,1].forEach(i=>{const c=renderer.xr.getController(i);rig.add(c);
@@ -1881,7 +1882,7 @@ renderer.xr.addEventListener('sessionstart',()=>{
   const xrSession=renderer.xr.getSession();
   if(xrSession){try{xrSession.updateRenderState({depthNear:XR_DEPTH_NEAR})}catch(e){console.warn('Could not update WebXR near clipping distance:',e)}}
   rig.scale.setScalar(VS*SIZE);rig.position.set(P.pos.x,hgt(P.pos.x,P.pos.z)+0.5*SIZE,P.pos.z);
-  P.vel.set(0,0,0);P.hist=[];P.g.group.scale.setScalar(SIZE);setHead(1);headS=1;tpOff.set(0,0,0);vrInit=true;$('help').style.display='none'});
+  P.vel.set(0,0,0);P.hist=[];P.g.group.scale.setScalar(SIZE);setHead(1);headS=1;tpOff.set(0,0,0);vrInit=true;vrHave=false;vrBad=false;$('help').style.display='none'});
 renderer.xr.addEventListener('sessionend',()=>{rig.scale.setScalar(1);rig.position.set(0,0,0);rig.rotation.set(0,0,0);
   setHead(1);P.g.rig.head.quaternion.copy(_headBaseQ);tpOff.set(0,0,0);[0,1].forEach(k=>{P.g.rig.upper[k].scale.set(1,1,1);P.g.rig.wrist[k].scale.copy(P.g.rig.ws0[k]);P.g.rig.wrist[k].matrixAutoUpdate=true});reset();if(!locked)$('help').style.display='flex'});
 const _hd=V();
@@ -1894,7 +1895,17 @@ const _vrEye=V(),_vrEyeO=V(),_vrEyeT=V(),_pepN=V();
 function stepVR(dt){
   rig.position.sub(tpOff);rig.updateMatrixWorld(true);const xc=renderer.xr.getCamera();
   const head=()=>rig.localToWorld(_hd.copy(xc.position));
+  // Headset taken off (or tracking lost): the headset stops reporting a real pose (it can snap to the floor / the play-space origin).
+  // Physics on that fake pose pushed the body through the floor, so freeze everything until a real pose is back.
+  {const ss=renderer.xr.getSession();
+    if((ss&&ss.visibilityState&&ss.visibilityState!=='visible')||xc.position.y<0.2){
+      vrBad=true;P.vel.set(0,0,0);P.hist=[];P.was=false;vrPrev[0]=vrPrev[1]=null;P.ht[0]=P.ht[1]=false;P.touch[0]=P.touch[1]=false;
+      rig.position.add(tpOff);return}}
   P.g.group.scale.setScalar(SIZE);const Rs=R*SIZE,RHs=RH*SIZE;
+  // Pose is back (headset put on again) or it jumped (recenter / tracking glitch): slide the play space so your head is exactly where it was
+  // before, instead of letting the body teleport (that is what dropped you under the map).
+  if(vrHave&&(vrBad||xc.position.distanceTo(vrLastLocal)>0.6)){head();rig.position.add(vrLastWorld.clone().sub(_hd));rig.updateMatrixWorld(true);P.vel.set(0,0,0);P.hist=[];vrPrev[0]=vrPrev[1]=null}
+  vrBad=false;
   if(Math.abs(rig.scale.x-VS*SIZE)>1e-6){ // size changed: rescale the rig around your head so you stay where you are
     head();const H=_hd.clone();rig.scale.setScalar(VS*SIZE);rig.updateMatrixWorld(true);head();rig.position.add(H.sub(_hd));rig.updateMatrixWorld(true);P.hist=[]}
   {const gpR=byHand[1]&&byHand[1].gp,ax=gpR&&gpR.axes?(gpR.axes.length>=4?gpR.axes[2]:gpR.axes[0]):0;let tn=0;
@@ -1980,6 +1991,7 @@ function stepVR(dt){
     if(sp&&!window._stPrev)P.third=!P.third;window._stPrev=sp}
   if(P.third){tpYaw+=Math.atan2(Math.sin(vrYaw-tpYaw),Math.cos(vrYaw-tpYaw))*Math.min(1,1.5*dt);tpOff.set(Math.sin(tpYaw)*2.4*SIZE,0.7*SIZE,Math.cos(tpYaw)*2.4*SIZE)}
   else{tpOff.set(0,0,0);tpYaw=vrYaw}
+  rig.updateMatrixWorld(true);head();vrLastWorld.copy(_hd);vrLastLocal.copy(xc.position);vrHave=true; // remember the last good head pose (before the third-person offset is added back)
   rig.position.add(tpOff);
 }
 // ---------- VR menu: dedicated left-controller menu button ----------
