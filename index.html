@@ -816,6 +816,7 @@ function dropRemote(id){const r=remotes.get(id);if(!r)return;scene.remove(r.g.gr
 function netSend(m){if(net)net.conns.forEach(c=>{if(c.open)c.send(m)})}
 // ---------- TEXT CHAT: speech bubbles above the head (PC + Quest), for players without a mic ----------
 // Newest message sits just above the head. A 2nd message pushes the 1st up; a 3rd makes the oldest fade away (max 2 at once).
+const CHAT_NEAR=6,CHAT_FADE0=45,CHAT_FADE1=70; // bubbles grow with distance past CHAT_NEAR (so they stay readable), start fading at CHAT_FADE0 and are gone at CHAT_FADE1 (they come back as you get closer)
 const CHAT_MAX=60,CHAT_LIFE=8,CHAT_GAP_MS=1000,CHAT_BW=1.7; // max letters / seconds a bubble stays / min time between messages / bubble width (x head-bone height)
 const isOwner=()=>hasRole('owner',myRoles,myRole);
 function chatClean(raw){ // bad words become ***; if something is still hidden across words, the whole message is blocked (returns '')
@@ -846,22 +847,26 @@ function chatBubble(g,txt){
   sp.center.set(0.5,0);sp.renderOrder=11;sp.frustumCulled=false;
   const hs=headSpot(g),H=hs.w/TAG_BILL_W,sw=H*CHAT_BW*(c.width/W),sh=sw*c.height/c.width;
   sp.scale.set(sw,sh,1);
-  const b={sp,h:sh,age:0,fade:false,a:0,y:hs.y+0.08*H};sp.position.set(0,b.y,0);
+  const b={sp,sw,h:sh,age:0,fade:false,a:0,y:hs.y+0.08*H};sp.position.set(0,b.y,0);
   g.group.add(sp);(g.chat||(g.chat=[])).push(b);
   const live=g.chat.filter(q=>!q.fade);if(live.length>2)live[0].fade=true; // 3rd message: the oldest one fades away
   return b;
 }
-function chatLayout(g){ // newest at the bottom (just above the head), older ones stacked above it
+function chatLayout(g,k){ // newest at the bottom (just above the head), older ones stacked above it (k = distance scale)
   const hs=headSpot(g),H=hs.w/TAG_BILL_W;let y=hs.y+0.08*H;
-  for(let i=g.chat.length-1;i>=0;i--){const b=g.chat[i];b.ty=y;y+=b.h+0.06*H}
+  for(let i=g.chat.length-1;i>=0;i--){const b=g.chat[i];b.ty=y;y+=(b.h+0.06*H)*k}
 }
+const _chW=new THREE.Vector3(),_chC=new THREE.Vector3();
 function chatTickG(g,dt,show){
   if(!g.chat||!g.chat.length)return;
-  chatLayout(g);
+  g.group.getWorldPosition(_chW);(renderer.xr.isPresenting?renderer.xr.getCamera():cam).getWorldPosition(_chC);
+  const dist=_chW.distanceTo(_chC),k=Math.max(1,dist/CHAT_NEAR), // farther away = bigger, so it keeps the same size on screen
+    df=dist<=CHAT_FADE0?1:dist>=CHAT_FADE1?0:1-(dist-CHAT_FADE0)/(CHAT_FADE1-CHAT_FADE0); // too far = fades out
+  chatLayout(g,k);
   for(let i=g.chat.length-1;i>=0;i--){const b=g.chat[i];b.age+=dt;if(b.age>CHAT_LIFE)b.fade=true;
     b.a=b.fade?b.a-dt*2.2:Math.min(1,b.a+dt*6);
     if(b.a<=0&&b.fade){g.group.remove(b.sp);b.sp.material.map.dispose();b.sp.material.dispose();g.chat.splice(i,1);continue}
-    b.y+=(b.ty-b.y)*Math.min(1,dt*10);b.sp.position.y=b.y;b.sp.material.opacity=Math.max(0,b.a);b.sp.visible=show}
+    b.y+=(b.ty-b.y)*Math.min(1,dt*10);b.sp.position.y=b.y;b.sp.scale.set(b.sw*k,b.h*k,1);b.sp.material.opacity=Math.max(0,b.a)*df;b.sp.visible=show&&df>0}
 }
 function chatTick(dt){
   chatTickG(P.g,dt,!!P.third); // your own bubbles: seen in third person and in the mirror (not in first person, they'd block your view)
