@@ -603,6 +603,14 @@ function setShirt(g,on){
       const L=rig.upRest[side].clone().invert().multiply(local).multiply(new THREE.Matrix4().makeScale(1,SHIRT_FAT.sleeve,SHIRT_FAT.sleeve)); // ...relative to its upper-arm bone at rest, puffed out around the arm
       n.matrixAutoUpdate=false;n.matrix.copy(L);n.matrixWorldNeedsUpdate=true;
       rig.upper[side].add(n);sleeves.push(n);
+      // shoulder cap: a ball of shirt cloth at the joint, so no skin shows between the body and the sleeve however the arm swings
+      const box=new THREE.Box3(),tmp=new THREE.Box3();let mat=null;
+      const grow=(o,m)=>{if(o.isMesh){o.geometry.computeBoundingBox();box.union(tmp.copy(o.geometry.boundingBox).applyMatrix4(m));mat=mat||o.material}
+        o.children.forEach(c=>{c.updateMatrix();grow(c,m.clone().multiply(c.matrix))})};
+      grow(n,L);
+      if(mat){const d=box.getSize(new THREE.Vector3()),c=box.getCenter(new THREE.Vector3());
+        const cap=new THREE.Mesh(new THREE.SphereGeometry(Math.min(d.y,d.z)*0.5,20,14),mat);
+        cap.position.set(0,c.y,c.z);cap.frustumCulled=false;rig.upper[side].add(cap);sleeves.push(cap)}
     });
     g.shirtObjs=objs.concat(sleeves);g.shirtSleeves=sleeves;
   }catch(e){console.warn('shirt setup failed',e);g.shirtOn=0;if(g.group)[...g.group.children].forEach(c=>{if(c.userData.isShirt)g.group.remove(c)})}
