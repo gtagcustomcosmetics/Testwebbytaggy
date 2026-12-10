@@ -515,8 +515,7 @@ const dome=(r,m)=>new THREE.Mesh(new THREE.SphereGeometry(r,20,12,0,PI*2,0,PI/2)
 const at=(o,x,y,z)=>{o.position.set(x,y,z);return o};
 // Ski Mask + Ball Cap come from GLB files in the Cosmetics folder (optional: if one fails to load, that hat is just empty)
 const loadHat=f=>new GLTFLoader().loadAsync('Cosmetics/'+f).catch(e=>{console.warn(f+' failed to load',e);return null});
-const [skiGltf,capGltf,shirtGltf0]=await Promise.all([loadHat('SKIMASK.glb'),loadHat('ballcap.glb'),loadHat('MOMKESHIRT.glb')]);
-const shirtGltf=shirtGltf0||await new GLTFLoader().loadAsync('MOMKESHIRT.glb').catch(e=>{console.warn('MOMKESHIRT.glb failed to load',e);return null}); // looks in Cosmetics/ first, then next to index.html
+const [skiGltf,capGltf]=await Promise.all([loadHat('SKIMASK.glb'),loadHat('ballcap.glb')]);
 // m = hat colour; leave it out to keep the file's own colour
 const glbHat=(gltf,m)=>{const g=new THREE.Group();if(!gltf)return g;
   if(m)m.side=THREE.DoubleSide;
@@ -564,7 +563,15 @@ let headphoneOffset=HEADPHONE_DEFAULT;
 // each sleeve is glued to its upper-arm bone at the exact spot it was made, so it swings from the shoulder with the arm.
 // If it ever looks off on a different skin, nudge SHIRT_ADJ (x/y/z in Playermodel units, s = scale).
 const SHIRT_REF_H=0.3764,SHIRT_ADJ={x:0,y:0,z:0,s:1};
-if(shirtGltf)shirtGltf.scene.traverse(o=>{if(o.isMesh){o.frustumCulled=false;[].concat(o.material).forEach(m=>{m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-1})}}); // pulled a hair toward the camera so it never z-fights the body underneath
+let shirtGltf=null;
+(async()=>{ // loads in the background (never blocks the game starting); looks in Cosmetics/ first, then next to index.html, gives up after 15 s
+  const t=new Promise(r=>setTimeout(()=>r(null),15000));
+  const g=await Promise.race([(async()=>(await loadHat('MOMKESHIRT.glb'))||await new GLTFLoader().loadAsync('MOMKESHIRT.glb').catch(e=>{console.warn('MOMKESHIRT.glb failed to load',e);return null}))(),t]);
+  if(!g){console.warn('MOMKESHIRT.glb not available - shirt skipped');return}
+  g.scene.traverse(o=>{if(o.isMesh){o.frustumCulled=false;[].concat(o.material).forEach(m=>{m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-1})}}); // pulled a hair toward the camera so it never z-fights the body underneath
+  shirtGltf=g;
+  try{setShirt(P.g,cos.shirt);remotes.forEach(r=>{if(r.wantShirt)setShirt(r.g,1)})}catch(e){console.warn('shirt apply failed',e)}
+})();
 function setShirt(g,on){
   on=on?1:0;
   if(!shirtGltf||!g||!g.rig){if(g)g.shirtOn=0;return}
@@ -610,7 +617,7 @@ function furCol(g,i,v){if(v===FUR_ORIG)g.furMats[i].color.copy(g.origCols[i]);el
 function setFur(g,v){g.fur=v;if(v>=0&&!g.tg)g.furMats.forEach((m,i)=>furCol(g,i,v))}
 function rainbow(g,t){g.furMats.forEach(m=>m.color.setHSL((t*0.12)%1,0.85,0.55))}
 function furTick(t){const f=g=>{if(g.tg)redTick(g,t);else if(g.fur===-1)rainbow(g,t);const nm=g.stickObj&&g.stickObj.userData.nm;if(nm){const c=OWNER_FLASH[Math.floor(t*FLASH_RATE)%OWNER_FLASH.length];nm.forEach(m=>{m.color.setHex(c);if(m.emissive)m.emissive.setHex(c)})}};f(P.g);remotes.forEach(r=>f(r.g))}
-const cos={hat:0,col:0,fur:FUR_ORIG,shirt:1}; // shirt: 1 = wearing the MOMKESHIRT (on by default for now)let net=null;
+const cos={hat:0,col:0,fur:FUR_ORIG,shirt:1};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (on by default for now) */
 let wasBanned=false;let sb=null,myUid=null,myRole='player',myRoles=[],loadingOutfit=false,outfitT=0; // account state (Supabase), filled in by the account code further down
 const amBanned=()=>hasRole('banned',myRoles,myRole); // banned beats every other role, even if a mod/owner copy is left in the roles array
 let stickOn=0; // 0 = no stick, 1 = mod stick (dark brown), 2 = manager stick (flashing neon; owners and managers). Off by default, saved on this device; the role is still checked in the database.
@@ -847,7 +854,7 @@ function addRemote(id,name,hat,col,fur,stick,badge,shirt){
   if(name&&name!==r.name){if(r.tag)r.g.group.remove(r.tag);r.tag=mkTag(name,r.g);r.g.group.add(r.tag);r.name=name}
   if(hat!==undefined)setHat(r.g,okI(hat,hatDefs.length)?hat:0,okI(col,COLS.length)?col:0);
   if(typeof fur==='number'&&isFinite(fur))setFur(r.g,fur<0?-1:(fur&0xffffff));
-  if(shirt!==undefined)setShirt(r.g,shirt===1||shirt===true); // purely visual, so just trust the 0/1
+  if(shirt!==undefined){r.wantShirt=shirt===1||shirt===true;setShirt(r.g,r.wantShirt)} // purely visual, so just trust the 0/1
   if(stick!==undefined&&!equipCols){r.stick=stick===2?2:(stick===1||stick===true?1:0);r.badge=badge===1||badge===2?badge:0;if(r.role)roleApply(r.g,r.role,r.stick,r.badge,r.roles)} // fallback while the server columns don't exist yet (role still checked in the database)
   else if(stick!==undefined&&r.uid&&((stick===2?2:(stick===1||stick===true?1:0))!==(r.stick|0)||(badge===1||badge===2?badge:0)!==(r.badge|0)))refreshRemote(id); // what a client CLAIMS only triggers a re-check; what is shown (role, stick, badge) comes from the database
   return r;
