@@ -573,10 +573,10 @@ let shirtState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Shirt butto
   let g=null;for(const f of ['Cosmetics/momkeshirt.glb','Cosmetics/MOMKESHIRT.glb','momkeshirt.glb','MOMKESHIRT.glb']){g=await tryLoad(f);if(g)break}
   if(!g||!g.scene){console.warn('MOMKESHIRT.glb not available - shirt skipped');shirtState='fail';try{wearHat()}catch(e){}return}
   shirtState='ok';
-  g.scene.traverse(o=>{if(o.isMesh){o.frustumCulled=false;[].concat(o.material).forEach(m=>{m.polygonOffset=true;m.polygonOffsetFactor=-4;m.polygonOffsetUnits=-4;
+  g.scene.traverse(o=>{if(o.isMesh){o.frustumCulled=false;[].concat(o.material).forEach(m=>{m.polygonOffset=false; /* no depth offset on the cloth: it let hidden sleeve/body edges bleed through as thin dark lines */
     /* the gorilla print is a see-through (alpha blend) patch over the chest; blended, its "empty" part lightened the blue under it (the faint outline).
        Cut it out instead (pixels are either print or nothing) and pull it a bit further forward than the shirt so it never fights with it */
-    if(m.transparent||m.alphaTest>0){m.transparent=false;m.alphaTest=0.5;m.depthWrite=true;m.polygonOffsetFactor=-8;m.polygonOffsetUnits=-16;m.needsUpdate=true}})}}); // pulled a hair toward the camera so it never z-fights the body underneath
+    if(m.transparent||m.alphaTest>0){m.transparent=false;m.alphaTest=0.5;m.depthWrite=true;m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4;m.needsUpdate=true}})}});
   shirtGltf=g;
   try{P.g.shirtOn=undefined;setShirt(P.g,cos.shirt);remotes.forEach(r=>{if(r.wantShirt){r.g.shirtOn=undefined;setShirt(r.g,1)}});wearHat()}catch(e){console.warn('shirt apply failed',e)}
 })();
