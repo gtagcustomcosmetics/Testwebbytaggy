@@ -563,12 +563,14 @@ let headphoneOffset=HEADPHONE_DEFAULT;
 // each sleeve is glued to its upper-arm bone at the exact spot it was made, so it swings from the shoulder with the arm.
 // If it ever looks off on a different skin, nudge SHIRT_ADJ (x/y/z in Playermodel units, s = scale).
 const SHIRT_REF_H=0.3764,SHIRT_ADJ={x:0,y:0,z:0,s:1};
+/* SHIRT_FAT: how much the shirt is puffed out so the body/arm under it can't poke through (1 = exactly as made in Blender). Sleeves puff around the arm's length axis, the body puffs left-right and front-back (not up/down). */
+const SHIRT_FAT={sleeve:1.12,body:1.03};
 let shirtGltf=null;
 (async()=>{ // loads in the background (never blocks the game starting); looks in Cosmetics/ first, then next to index.html, gives up after 15 s
   const t=new Promise(r=>setTimeout(()=>r(null),15000));
   const g=await Promise.race([(async()=>(await loadHat('MOMKESHIRT.glb'))||await new GLTFLoader().loadAsync('MOMKESHIRT.glb').catch(e=>{console.warn('MOMKESHIRT.glb failed to load',e);return null}))(),t]);
   if(!g){console.warn('MOMKESHIRT.glb not available - shirt skipped');return}
-  g.scene.traverse(o=>{if(o.isMesh){o.frustumCulled=false;[].concat(o.material).forEach(m=>{m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-1})}}); // pulled a hair toward the camera so it never z-fights the body underneath
+  g.scene.traverse(o=>{if(o.isMesh){o.frustumCulled=false;[].concat(o.material).forEach(m=>{m.polygonOffset=true;m.polygonOffsetFactor=-4;m.polygonOffsetUnits=-4})}}); // pulled a hair toward the camera so it never z-fights the body underneath
   shirtGltf=g;
   try{setShirt(P.g,cos.shirt);remotes.forEach(r=>{if(r.wantShirt)setShirt(r.g,1)})}catch(e){console.warn('shirt apply failed',e)}
 })();
@@ -589,10 +591,10 @@ function setShirt(g,on){
     const gi=new THREE.Matrix4().copy(grp.matrixWorld).invert(),objs=[root],sleeves=[];
     [...src.children].forEach(n=>{
       const x=n.position.x;
-      if(Math.abs(x)<0.05)return; // the body stays on the model
+      if(Math.abs(x)<0.05){n.scale.x*=SHIRT_FAT.body;n.scale.z*=SHIRT_FAT.body;return} // the body stays on the model
       const side=x>0?0:1; // index 0 = the gorilla's left (+X), index 1 = right (-X)
       const local=gi.clone().multiply(n.matrixWorld);                // sleeve in the model's space
-      const L=rig.upRest[side].clone().invert().multiply(local);     // ...and relative to its upper-arm bone at rest
+      const L=rig.upRest[side].clone().invert().multiply(local).multiply(new THREE.Matrix4().makeScale(1,SHIRT_FAT.sleeve,SHIRT_FAT.sleeve)); // ...relative to its upper-arm bone at rest, puffed out around the arm
       n.matrixAutoUpdate=false;n.matrix.copy(L);n.matrixWorldNeedsUpdate=true;
       rig.upper[side].add(n);sleeves.push(n);
     });
@@ -617,14 +619,14 @@ function furCol(g,i,v){if(v===FUR_ORIG)g.furMats[i].color.copy(g.origCols[i]);el
 function setFur(g,v){g.fur=v;if(v>=0&&!g.tg)g.furMats.forEach((m,i)=>furCol(g,i,v))}
 function rainbow(g,t){g.furMats.forEach(m=>m.color.setHSL((t*0.12)%1,0.85,0.55))}
 function furTick(t){const f=g=>{if(g.tg)redTick(g,t);else if(g.fur===-1)rainbow(g,t);const nm=g.stickObj&&g.stickObj.userData.nm;if(nm){const c=OWNER_FLASH[Math.floor(t*FLASH_RATE)%OWNER_FLASH.length];nm.forEach(m=>{m.color.setHex(c);if(m.emissive)m.emissive.setHex(c)})}};f(P.g);remotes.forEach(r=>f(r.g))}
-const cos={hat:0,col:0,fur:FUR_ORIG,shirt:1};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (on by default for now) */
+const cos={hat:0,col:0,fur:FUR_ORIG,shirt:0};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (off by default) */
 let wasBanned=false;let sb=null,myUid=null,myRole='player',myRoles=[],loadingOutfit=false,outfitT=0; // account state (Supabase), filled in by the account code further down
 const amBanned=()=>hasRole('banned',myRoles,myRole); // banned beats every other role, even if a mod/owner copy is left in the roles array
 let stickOn=0; // 0 = no stick, 1 = mod stick (dark brown), 2 = manager stick (flashing neon; owners and managers). Off by default, saved on this device; the role is still checked in the database.
 try{const v=+localStorage.getItem('monkeStick');if(v===1||v===2)stickOn=v}catch(e){}
 let badgeOn=0; // 0 = no badge, 1 = owner badge, 2 = CC badge (on the chest). Which one you may wear comes from your role in the database: cc -> CC badge only, owner -> both.
 try{const v=+localStorage.getItem('monkeBadge');if(v===1||v===2)badgeOn=v}catch(e){}
-try{const sv=JSON.parse(localStorage.getItem('monkeCos')||'{}');if(sv.hat>=0&&sv.hat<hatDefs.length)cos.hat=sv.hat|0;if(sv.col>=0&&sv.col<COLS.length)cos.col=sv.col|0;if(typeof sv.fur==='number')cos.fur=(sv.fur===0xffffff&&!sv.fv2)?FUR_ORIG:sv.fur;if(sv.shirt===0||sv.shirt===1)cos.shirt=sv.shirt;cos.fv2=1}catch(e){}
+try{const sv=JSON.parse(localStorage.getItem('monkeCos')||'{}');if(sv.hat>=0&&sv.hat<hatDefs.length)cos.hat=sv.hat|0;if(sv.col>=0&&sv.col<COLS.length)cos.col=sv.col|0;if(typeof sv.fur==='number')cos.fur=(sv.fur===0xffffff&&!sv.fv2)?FUR_ORIG:sv.fur;if(sv.shirtv===2&&(sv.shirt===0||sv.shirt===1))cos.shirt=sv.shirt;cos.shirtv=2;cos.fv2=1}catch(e){}
 const cosEl=document.createElement('div');cosEl.id='cos';
 cosEl.innerHTML='<b>Wardrobe</b><div id="hl"></div><div id="cl"></div><b>Fur color</b><div id="fl"></div><small>Check yourself in the mirror!<br>Click outside this box to play.</small>';
 $('help').appendChild(cosEl);['click','mousedown'].forEach(ev=>cosEl.addEventListener(ev,e=>e.stopPropagation()));
@@ -813,8 +815,14 @@ function updateTagVis(){ // runs every frame: a remote name is visible unless th
   cam.getWorldPosition(_tvC);
   remotes.forEach(r=>{if(!r.tag)return;r.tag.getWorldPosition(_tvW);
     const dx=_tvC.x-_tvW.x,dy=_tvC.y-_tvW.y,dz=_tvC.z-_tvW.z,l=Math.hypot(dx,dy,dz)||1,k=0.12/l; // stop 12 cm short of the chest so the body's own surface never counts
-    r.tag.visible=!MapCol.blocked(_tvC.x,_tvC.y,_tvC.z,_tvW.x+dx*k,_tvW.y+dy*k,_tvW.z+dz*k)})
+    r.tag.visible=!MapCol.blocked(_tvC.x,_tvC.y,_tvC.z,_tvW.x+dx*k,_tvW.y+dy*k,_tvW.z+dz*k)});
+  /* speech bubbles + speaker icon ignore the depth buffer (so hats can't hide them), so the map check has to hide them instead, same as the name tags */
+  remotes.forEach(r=>{const g=r.g;if(!g||(!g.spk&&!(g.chat&&g.chat.length)))return;
+    g.group.localToWorld(_bvW.set(0,headSpot(g).y,0));
+    const dx=_tvC.x-_bvW.x,dy=_tvC.y-_bvW.y,dz=_tvC.z-_bvW.z,l=Math.hypot(dx,dy,dz)||1,k=0.12/l;
+    if(MapCol.blocked(_tvC.x,_tvC.y,_tvC.z,_bvW.x+dx*k,_bvW.y+dy*k,_bvW.z+dz*k)){if(g.spk)g.spk.visible=false;if(g.chat)g.chat.forEach(b=>{b.sp.visible=false})}})
 }
+const _bvW=new THREE.Vector3();
 const TAG_UP=1.75,TAG_BILL_W=0.9; // height above the model origin / width, both as a fraction of head-bone height. Raise TAG_UP if a tall hat covers it.
 function headSpot(g){
   if(g.headSpot)return g.headSpot;
@@ -891,7 +899,7 @@ function chatBubble(g,txt){
   cx.font=font;cx.fillStyle='#111';cx.textAlign='center';cx.textBaseline='middle';
   lines.forEach((l,i)=>cx.fillText(l,mx,Y+PAD+LH*i+LH/2-3));
   const tx=new THREE.CanvasTexture(c);tx.colorSpace=THREE.SRGBColorSpace;tx.wrapS=THREE.RepeatWrapping; // wrapS so the mirror pass can flip it
-  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tx,transparent:true,depthWrite:false,fog:false,opacity:0}));
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tx,transparent:true,depthTest:false,depthWrite:false,fog:false,opacity:0}));
   sp.center.set(0.5,0);sp.renderOrder=11;sp.frustumCulled=false;
   const hs=headSpot(g),H=hs.w/TAG_BILL_W,sw=H*CHAT_BW*(c.width/W),sh=sw*c.height/c.width;
   sp.scale.set(sw,sh,1);
@@ -971,7 +979,7 @@ function spkSet(g,k,df,vis){ // size / place / fade the icon for one viewpoint
 function spkTickG(g,talking,vis,dt){
   if(!g.spk){
     if(!talking)return;
-    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:spkTexture(),transparent:true,depthWrite:false,fog:false,opacity:0}));
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:spkTexture(),transparent:true,depthTest:false,depthWrite:false,fog:false,opacity:0}));
     sp.center.set(0.5,0);sp.renderOrder=11;sp.frustumCulled=false;sp.visible=false;g.group.add(sp);g.spk=sp;g.spkA=0;
   }
   g.spkA+=((talking?1:0)-g.spkA)*Math.min(1,dt*12);
