@@ -568,7 +568,9 @@ const SHIRT_FAT={sleeve:1.12,body:1.03};
 let shirtGltf=null;
 let shirtState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Shirt button so you can tell why it isn't showing)
 (async()=>{ // loads in the background (never blocks the game starting); looks in Cosmetics/ first, then next to index.html. No time limit: a slow connection still gets the shirt once it arrives
-  const g=(await loadHat('MOMKESHIRT.glb'))||await new GLTFLoader().loadAsync('MOMKESHIRT.glb').catch(e=>{console.warn('MOMKESHIRT.glb failed to load',e);return null});
+  // GitHub Pages is case-sensitive, so try the lowercase name (what's in the repo) and the uppercase one, in Cosmetics/ and next to index.html
+  const tryLoad=f=>new GLTFLoader().loadAsync(f).catch(()=>null);
+  let g=null;for(const f of ['Cosmetics/momkeshirt.glb','Cosmetics/MOMKESHIRT.glb','momkeshirt.glb','MOMKESHIRT.glb']){g=await tryLoad(f);if(g)break}
   if(!g||!g.scene){console.warn('MOMKESHIRT.glb not available - shirt skipped');shirtState='fail';try{wearHat()}catch(e){}return}
   shirtState='ok';
   g.scene.traverse(o=>{if(o.isMesh){o.frustumCulled=false;[].concat(o.material).forEach(m=>{m.polygonOffset=true;m.polygonOffsetFactor=-4;m.polygonOffsetUnits=-4})}}); // pulled a hair toward the camera so it never z-fights the body underneath
