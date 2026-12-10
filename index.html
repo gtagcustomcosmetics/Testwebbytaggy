@@ -565,6 +565,7 @@ let headphoneOffset=HEADPHONE_DEFAULT;
 const SHIRT_REF_H=0.3764,SHIRT_ADJ={x:0,y:0,z:0,s:1};
 /* SHIRT_FAT: how much the shirt is puffed out so the body/arm under it can't poke through (1 = exactly as made in Blender). Sleeves puff around the arm's length axis, the body puffs left-right and front-back (not up/down). */
 const SHIRT_FAT={sleeve:1.12,body:1.03};
+const SLEEVE_MOVE={in:0.025,up:0.01}; // slide the sleeves toward the body (in) and up, to close the shoulder gap. Bigger = moves more
 let shirtGltf=null;
 let shirtState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Shirt button so you can tell why it isn't showing)
 (async()=>{ // loads in the background (never blocks the game starting); looks in Cosmetics/ first, then next to index.html. No time limit: a slow connection still gets the shirt once it arrives
@@ -599,18 +600,10 @@ function setShirt(g,on){
       const x=n.position.x;
       if(Math.abs(x)<0.05){n.scale.x*=SHIRT_FAT.body;n.scale.z*=SHIRT_FAT.body;return} // the body stays on the model
       const side=x>0?0:1; // index 0 = the gorilla's left (+X), index 1 = right (-X)
-      const local=gi.clone().multiply(n.matrixWorld);                // sleeve in the model's space
+      const local=new THREE.Matrix4().makeTranslation((side?1:-1)*SLEEVE_MOVE.in*k,SLEEVE_MOVE.up*k,0).multiply(gi).multiply(n.matrixWorld);                // sleeve in the model's space
       const L=rig.upRest[side].clone().invert().multiply(local).multiply(new THREE.Matrix4().makeScale(1,SHIRT_FAT.sleeve,SHIRT_FAT.sleeve)); // ...relative to its upper-arm bone at rest, puffed out around the arm
       n.matrixAutoUpdate=false;n.matrix.copy(L);n.matrixWorldNeedsUpdate=true;
       rig.upper[side].add(n);sleeves.push(n);
-      // shoulder cap: a ball of shirt cloth at the joint, so no skin shows between the body and the sleeve however the arm swings
-      const box=new THREE.Box3(),tmp=new THREE.Box3();let mat=null;
-      const grow=(o,m)=>{if(o.isMesh){o.geometry.computeBoundingBox();box.union(tmp.copy(o.geometry.boundingBox).applyMatrix4(m));mat=mat||o.material}
-        o.children.forEach(c=>{c.updateMatrix();grow(c,m.clone().multiply(c.matrix))})};
-      grow(n,L);
-      if(mat){const d=box.getSize(new THREE.Vector3()),c=box.getCenter(new THREE.Vector3());
-        const cap=new THREE.Mesh(new THREE.SphereGeometry(Math.min(d.y,d.z)*0.5,20,14),mat);
-        cap.position.set(0,c.y,c.z);cap.frustumCulled=false;rig.upper[side].add(cap);sleeves.push(cap)}
     });
     g.shirtObjs=objs.concat(sleeves);g.shirtSleeves=sleeves;
   }catch(e){console.warn('shirt setup failed',e);g.shirtOn=0;if(g.group)[...g.group.children].forEach(c=>{if(c.userData.isShirt)g.group.remove(c)})}
