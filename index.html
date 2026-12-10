@@ -746,7 +746,7 @@ let HOST_ID=BASE_ID,roomCode=''; // HOST_ID = the lobby name; roomCode = private
 const remotes=new Map(),alias=new Map(),_tv=V(),_X=V(1,0,0),_Z=V(0,0,1);let netT=0,netHeadPitch=0,netHeadRoll=0;
 const key_=id=>alias.get(id)||id,fl=a=>a.map(v=>Math.round(v*100)/100);
 const mpEl=document.createElement('div');mpEl.id='mp';
-mpEl.innerHTML='<div id="mptabs"><button id="tabLobby" class="on">Lobby</button><button id="tabNames">Names and codes</button></div><div id="paneLobby"><div id="mpstat">Connecting...</div><small>Public lobby by default, or enter a private code on the Names and codes tab (up to 10 players per room).</small><br>Game mode <select id="gm"><option value="free">Casual</option><option value="tag">Tag</option></select><div id="gmnote"></div><button id="micbtn"></button><button id="hearbtn"></button><button id="sfxbtn"></button></div><div id="paneNames" style="display:none"><b>Your name</b><br><input id="mpname" maxlength="14"><br><small>Shows on your chest.</small><br><br><b>Private code</b><br><input id="codein" maxlength="16" placeholder="room code"><br><button id="codego">Join</button> <button id="codepub">Public lobby</button><div id="codestat">Now in: Public lobby</div><small>Friends who type the same code play together.</small><br><br><b>Account</b><br><div id="acctStat">Sign up for a chance to get exclusive cosmetics!</div><div id="acctForm"><input id="acctEmail" type="email" autocomplete="email" placeholder="email"><br><input id="acctPass" type="password" autocomplete="current-password" placeholder="password"><br><button id="acctIn">Sign in</button><button id="acctUp">Sign up</button><button id="acctDiscord">Discord</button></div><button id="acctOut" style="display:none">Sign out</button><small>Sign up to get a chance at exclusive cosmetics.</small></div>';
+mpEl.innerHTML='<div id="mptabs"><button id="tabLobby" class="on">Lobby</button><button id="tabNames">Names and codes</button></div><div id="paneLobby"><div id="mpstat">Connecting...</div><small>Public lobby by default, or enter a private code on the Names and codes tab (up to 10 players per room).</small><br>Game mode <select id="gm"><option value="free">Casual</option><option value="tag">Tag</option></select><div id="gmnote"></div><button id="micbtn"></button><button id="hearbtn"></button><button id="sfxbtn"></button></div><div id="paneNames" style="display:none"><b>Your name</b><br><input id="mpname" maxlength="14"><br><small>Shows on your chest.</small><br><br><b>Private code</b><br><input id="codein" maxlength="16" placeholder="room code"><br><button id="codego">Join</button> <button id="codepub">Public lobby</button><div id="codestat">Now in: Public lobby</div><small>Friends who type the same code play together.</small><br><br><b>Account</b><br><div id="acctStat">Sign up for a chance to get exclusive cosmetics!</div><div id="acctForm"><input id="acctEmail" type="email" autocomplete="email" placeholder="email"><br><input id="acctPass" type="password" autocomplete="current-password" placeholder="password"><br><button id="acctIn">Sign in</button><button id="acctUp">Sign up</button><button id="acctDiscord">Discord</button><button id="acctGoogle">Google</button></div><button id="acctOut" style="display:none">Sign out</button><small>Sign up to get a chance at exclusive cosmetics.</small></div>';
 $('help').appendChild(mpEl);['click','mousedown'].forEach(ev=>mpEl.addEventListener(ev,e=>e.stopPropagation()));
 // ---- name filter: blocks slurs, hate and sexual words, including leetspeak / spacing / lookalike-letter tricks ----
 // Used for YOUR name (desktop box and VR keyboard) AND for every name received from other players, so a modded client can't push one through.
@@ -1399,7 +1399,8 @@ async function setStickShow(v){
   await saveEquip();roleApply(P.g,myRole,stickOn,badgeOn,myRoles); // the server decides what you may wear
   netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt}); // others re-read it from the database
 }
-function discordName(u){const m=(u&&u.user_metadata)||{};return (m.custom_claims&&m.custom_claims.global_name)||m.full_name||m.name||null} // Discord logins carry their name here; email logins have none, so the box falls back to the email
+function discordName(u){const m=(u&&u.user_metadata)||{};if(String(m.iss||'').includes('google'))return null; // don't show a Google account's real name on screen
+  return (m.custom_claims&&m.custom_claims.global_name)||m.full_name||m.name||null} // Discord logins carry their name here; email logins have none, so the box falls back to the email
 async function setBadgeShow(v){
   if(amBanned())return;
   badgeOn=v===1||v===2?v:0;try{localStorage.setItem('monkeBadge',String(badgeOn))}catch(e){}
@@ -1485,6 +1486,7 @@ if(sb){
   $('acctIn').addEventListener('click',async()=>{const {error}=await sb.auth.signInWithPassword(creds());if(error)msg(error.message)});
   $('acctUp').addEventListener('click',async()=>{const {data,error}=await sb.auth.signUp(creds());if(error)msg(error.message);else if(!data.session)msg('Check your email to confirm, then sign in')});
   $('acctDiscord').addEventListener('click',()=>sb.auth.signInWithOAuth({provider:'discord',options:{redirectTo:location.origin+location.pathname}}));
+  $('acctGoogle').addEventListener('click',()=>sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}}));
   $('acctOut').addEventListener('click',async()=>{
     // 'local' scope just clears this browser's saved login, so it still works when the server rejects the session (403)
     try{await sb.auth.signOut({scope:'local'})}catch(e){}
@@ -2241,7 +2243,7 @@ function cosBtnsFor(){ // non-owner accounts: one button per role they hold (mod
 const COS_BTNS_OWN=COS_BTNS.slice(0,-1).concat([{id:'back',x:40,y:420,w:136,h:44},{id:'stick',x:184,y:420,w:136,h:44},{id:'ostick',x:328,y:420,w:144,h:44},{id:'obadge',x:40,y:470,w:212,h:44},{id:'ccbadge',x:260,y:470,w:212,h:44}]); // owners own every exclusive cosmetic: stick, Owner stick, Owner badge and CC badge (second row)
 const MOCAP_BTNS=[{id:'mc_rec',x:40,y:84,w:432,h:56},{id:'mc_exp',x:40,y:148,w:432,h:56},{id:'mc_clr',x:40,y:212,w:432,h:56},{id:'mc_map',x:40,y:276,w:432,h:56},{id:'mc_pl',x:40,y:340,w:432,h:56},{id:'back',x:40,y:408,w:432,h:44}];
 const NAMES_BASE=[{id:'nm_name',x:40,y:66,w:432,h:46},{id:'nm_code',x:40,y:118,w:432,h:46},{id:'nm_pub',x:40,y:170,w:432,h:46},{id:'nm_start',x:40,y:222,w:432,h:46}],NAMES_BACK={id:'back',x:40,y:488,w:432,h:44};
-const NAMES_IN=NAMES_BASE.concat([{id:'nm_email',x:40,y:342,w:432,h:40},{id:'nm_pass',x:40,y:388,w:432,h:40},{id:'nm_in',x:40,y:434,w:212,h:40},{id:'nm_up',x:260,y:434,w:212,h:40},{id:'nm_dc',x:40,y:480,w:432,h:40},{...NAMES_BACK,y:528}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
+const NAMES_IN=NAMES_BASE.concat([{id:'nm_email',x:40,y:342,w:432,h:40},{id:'nm_pass',x:40,y:388,w:432,h:40},{id:'nm_in',x:40,y:434,w:212,h:40},{id:'nm_up',x:260,y:434,w:212,h:40},{id:'nm_dc',x:40,y:480,w:212,h:40},{id:'nm_gg',x:260,y:480,w:212,h:40},{...NAMES_BACK,y:528}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
 const namesBtns=()=>myUid?NAMES_OUT:NAMES_IN;
 const _shirtBtnCache=new WeakMap();
 const SHIRT_BTN={id:'shirt',x:33,y:84+Math.ceil(hatDefs.length/7)*66+2,w:444,h:36}; // Shirt toggle: a normal wardrobe item, right under the hat thumbnails
@@ -2324,7 +2326,8 @@ function drawMenu(){
       else if(b.id==='nm_pass'){col='#2563eb';txt='Password: '+(vrAcct.pass?'*'.repeat(vrAcct.pass.length):'(tap to type)')}
       else if(b.id==='nm_in'){col='#3ecf6a';txt='Sign in'}
       else if(b.id==='nm_up'){col='#0ea5a4';txt='Sign up'}
-      else if(b.id==='nm_dc'){col='#5865f2';txt='Discord (exits VR)'}
+      else if(b.id==='nm_dc'){col='#5865f2';txt='Discord'}
+      else if(b.id==='nm_gg'){col='#4285f4';txt='Google'}
       else if(b.id==='nm_out'){col='#d9534f';txt='Sign out'}
       x.fillStyle=col;rr(b.x,b.y,b.w,b.h,12);x.fill();
       if(i===menuHover){x.strokeStyle='#fff';x.lineWidth=4;rr(b.x,b.y,b.w,b.h,12);x.stroke()}
@@ -2410,8 +2413,8 @@ function menuClick(id){
   else if(id==='nm_pass'){setMenu(false);kbOpen('pass')}
   else if(id==='nm_in')vrSign(false);
   else if(id==='nm_up')vrSign(true);
-  else if(id==='nm_dc'){if(sb){const ss=renderer.xr.getSession&&renderer.xr.getSession();if(ss)ss.end().catch(()=>{}); // leave VR first, then go to Discord; come back and re-enter VR signed in
-    setTimeout(()=>sb.auth.signInWithOAuth({provider:'discord',options:{redirectTo:location.origin+location.pathname}}),400)}}
+  else if(id==='nm_dc'||id==='nm_gg'){if(sb){const ss=renderer.xr.getSession&&renderer.xr.getSession();if(ss)ss.end().catch(()=>{}); // leave VR first, then go to Discord; come back and re-enter VR signed in
+    setTimeout(()=>sb.auth.signInWithOAuth({provider:id==='nm_gg'?'google':'discord',options:{redirectTo:location.origin+location.pathname}}),400)}}
   else if(id==='nm_out'){if(sb)sb.auth.signOut()}
   else if(id.startsWith('mc_')&&!isOwner()){menuPage='main';menuHover=-1;menuDrawKey=''} // Mocap is owner-only
   else if(id==='mc_rec'){mocapToggle();if(mocap.rec)setMenu(false)}
