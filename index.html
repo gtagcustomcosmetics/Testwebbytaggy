@@ -319,15 +319,15 @@ function groundBelow(x,z,referenceY){
 }
 
 // ---------- stump interior layout (from the layout sketch) ----------
-// Back wall (opposite the doorway): cosmetic station | info board | color station.  Left wall: mirror.  Right wall: recording table.
+// Clustered on the back half of the stump, doorway side left open: mirror | info board | recording table (left to right as you face the back wall).
 // Everything is placed against the real inner wall of the stump: WALL_R is the measured distance from the stump centre to the inner wall
 // every 5 degrees (angle = atan2(z,x), so 0 = +X, 90 = +Z = the doorway, 180 = -X, 270 = -Z = back wall). Re-measure it if the stump model changes.
 let selfMirror=null;
-let stumpTick=()=>{};
-const STUMP={c:{x:-2.5,z:-20.17},floor:1.17,stations:[]};
+const STUMP={c:{x:-2.5,z:-20.17},floor:1.17};
+const stumpSolids=[];
 {
   const WALL_R=[4.74,4.75,4.81,4.85,4.88,4.95,5.08,5.15,5.27,5.4,5.4,5.31,5.26,5.23,5.08,4.97,4.9,5,5,5,5,5,5,5,4.95,4.96,5.02,5.07,5.02,5,5.02,5.03,5,5,5.06,5.09,5.11,5.18,5.23,5.14,5.03,4.96,4.86,4.75,4.68,4.68,4.62,4.57,4.56,4.66,4.7,4.78,4.89,5.01,5.07,5.18,5.2,5.09,5.02,4.99,4.99,4.94,4.94,4.97,4.95,4.92,4.94,4.96,4.86,4.8,4.78,4.78];
-  const C=STUMP.c,FY=STUMP.floor;
+  const C=STUMP.c,FY=STUMP.floor,solids=stumpSolids;
   const wallR=deg=>{const f=(((deg%360)+360)%360)/5,i=Math.floor(f)%72,j=(i+1)%72,k=f-Math.floor(f);return WALL_R[i]*(1-k)+WALL_R[j]*k};
   const wallPt=deg=>{const a=deg*Math.PI/180,r=wallR(deg);return {x:C.x+Math.cos(a)*r,z:C.z+Math.sin(a)*r}};
   // Flat mounting plane for something of width w on the wall at angle deg: a plane through the two wall points at the ends of the width,
@@ -345,14 +345,14 @@ const STUMP={c:{x:-2.5,z:-20.17},floor:1.17,stations:[]};
   };
   const wood=new THREE.MeshStandardMaterial({color:0x5a3a1e,roughness:0.85}),woodLight=new THREE.MeshStandardMaterial({color:0x8a5a2b,roughness:0.8});
   const FONT="'Press Start 2P', Pixelify, WebTag, sans-serif";
-  const box=(w,h,d,mat,x,y,z,yaw)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);m.rotation.y=yaw||0;scene.add(m);return m};
+  const box=(w,h,d,mat,x,y,z,yaw)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);m.rotation.y=yaw||0;scene.add(m);solids.push(m);return m};
   // a framed sign mounted on the wall: draw(ctx,W,H) paints the canvas
   const board=(m,w,h,yc,draw)=>{
     const cw=1024,ch=Math.max(64,Math.round(1024*h/w)),c=document.createElement('canvas');c.width=cw;c.height=ch;
     const x=c.getContext('2d');draw(x,cw,ch);
     const tx=new THREE.CanvasTexture(c);tx.colorSpace=THREE.SRGBColorSpace;tx.anisotropy=4;
     const g=new THREE.Group();g.position.set(m.x,FY+yc,m.z);g.rotation.y=m.yaw;scene.add(g);
-    const fr=new THREE.Mesh(new THREE.BoxGeometry(w+0.2,h+0.2,m.back),wood);fr.position.z=-m.back/2;g.add(fr);
+    const fr=new THREE.Mesh(new THREE.BoxGeometry(w+0.2,h+0.2,m.back),wood);fr.position.z=-m.back/2;g.add(fr);solids.push(fr);
     const pl=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:tx}));pl.position.z=0.01;g.add(pl);
   };
   const paintSign=(title,lines,bg)=>(x,W,H)=>{
@@ -363,14 +363,14 @@ const STUMP={c:{x:-2.5,z:-20.17},floor:1.17,stations:[]};
 
   // --- mirror: left wall (as you walk in from the doorway) ---
   {
-    const m=mount(180,3.3);
+    const m=mount(226,3.3);
     const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:1024,textureHeight:768,color:0xdddddd});
     mir.position.set(m.x+m.nx*0.01,FY+1.4,m.z+m.nz*0.01);mir.rotation.y=m.yaw;scene.add(mir);selfMirror=mir;try{mir.getRenderTarget().stencilBuffer=true}catch(e){}
     box(3.3,2.9,m.back,wood,m.x-m.nx*m.back/2,FY+1.15,m.z-m.nz*m.back/2,m.yaw);
   }
   // --- info board: middle of the back wall ---
   {
-    const m=mount(277,2.8);
+    const m=mount(270,2.8);
     board(m,2.6,1.6,1.95,(x,W,H)=>{
       x.fillStyle='#2b1a0c';x.fillRect(0,0,W,H);x.strokeStyle='#d9a45b';x.lineWidth=10;x.strokeRect(14,14,W-28,H-28);
       x.textAlign='center';x.textBaseline='middle';x.fillStyle='#ffd54a';x.font='54px '+FONT;x.fillText('WEBTAG',W/2,H*0.14);
@@ -378,58 +378,21 @@ const STUMP={c:{x:-2.5,z:-20.17},floor:1.17,stations:[]};
       ['WASD  move','Space  jump','Q / E + mouse  arms','Space by wall  wall jump','P  third person','T  mic     M  menu','Enter or /  chat'].forEach((l,i)=>x.fillText(l,W/2,H*0.29+i*H*0.106,W-80));
     });
   }
-  // --- cosmetic station: back wall, left of the info board. F opens the cosmetics page on PC ---
-  const openCos=()=>{
-    try{document.exitPointerLock()}catch(e){}
-    setTimeout(()=>{try{const b=[...document.querySelectorAll('#pcmenu button.pmb')].find(q=>/^Cosmetics/.test(q.textContent));if(b)b.click()}catch(e){}},150);
-  };
-  {
-    const m=mount(243,1.5),cx=m.x+m.nx*0.3,cz=m.z+m.nz*0.3;
-    box(1.3,0.95,0.5,wood,cx,FY+0.475,cz,m.yaw);
-    box(1.4,0.06,0.6,woodLight,cx,FY+0.98,cz,m.yaw);
-    const pole=new THREE.Mesh(new THREE.CylinderGeometry(0.025,0.03,0.4,10),woodLight);pole.position.set(cx,FY+1.21,cz);scene.add(pole);
-    const cap=new THREE.Mesh(new THREE.SphereGeometry(0.17,16,10,0,Math.PI*2,0,Math.PI/2),new THREE.MeshStandardMaterial({color:0xd33a3a,roughness:0.6}));cap.position.set(cx,FY+1.4,cz);scene.add(cap);
-    board(m,1.4,0.6,2.0,paintSign('COSMETICS',['Press F']));
-    STUMP.stations.push({x:cx,z:cz,r:2.6,label:'Cosmetic station',open:openCos});
-  }
-  // --- color station: back wall, right of the info board. Fur colors live on the same cosmetics page ---
-  {
-    const m=mount(311,1.5),cx=m.x+m.nx*0.3,cz=m.z+m.nz*0.3;
-    box(1.3,0.95,0.5,wood,cx,FY+0.475,cz,m.yaw);
-    box(1.4,0.06,0.6,woodLight,cx,FY+0.98,cz,m.yaw);
-    ['#e53935','#fb8c00','#fdd835','#43a047','#1e88e5','#8e24aa','#d81b60','#6d4c41'].forEach((col,i)=>{
-      const o=(i-3.5)*0.15,pot=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.06,0.1,14),new THREE.MeshStandardMaterial({color:col,roughness:0.5}));
-      pot.position.set(cx+m.tx*o,FY+1.06,cz+m.tz*o);scene.add(pot);
-    });
-    board(m,1.4,0.6,2.0,paintSign('COLORS',['Press F']));
-    STUMP.stations.push({x:cx,z:cz,r:2.6,label:'Color station',open:openCos});
-  }
   // --- recording table: right wall ---
   {
-    const m=mount(0,1.9),px=m.x+m.nx*0.5,pz=m.z+m.nz*0.5;
+    const m=mount(314,1.9),px=m.x+m.nx*0.5,pz=m.z+m.nz*0.5;
     box(1.7,0.08,0.8,woodLight,px,FY+0.9,pz,m.yaw);
     for(const sx of [-1,1])for(const sz of [-1,1])box(0.08,0.86,0.08,wood,px+m.tx*sx*0.75+m.nx*sz*0.3,FY+0.43,pz+m.tz*sx*0.75+m.nz*sz*0.3,m.yaw);
     board(m,1.8,0.6,2.0,paintSign('RECORDING TABLE',['VR: Menu > Bring camera to me']));
   }
-  // --- PC prompt + F key near a station ---
-  const hint=document.createElement('div');
-  hint.style.cssText='position:fixed;left:50%;bottom:16%;transform:translateX(-50%);padding:8px 16px;border-radius:12px;background:rgba(0,0,0,.72);color:#fff;font:16px system-ui,sans-serif;z-index:5;display:none;pointer-events:none';
-  document.body.appendChild(hint);
-  let near=null;
-  stumpTick=()=>{
-    near=null;
-    try{
-      if(document.pointerLockElement===renderer.domElement&&!renderer.xr.isPresenting)
-        for(const s of STUMP.stations){const dx=P.pos.x-s.x,dz=P.pos.z-s.z;if(dx*dx+dz*dz<s.r*s.r){near=s;break}}
-    }catch(e){}
-    const t=near?'Press F: '+near.label:'';
-    if(hint.dataset.t!==t){hint.dataset.t=t;hint.textContent=t;hint.style.display=t?'block':'none'}
-  };
-  addEventListener('keydown',e=>{
-    if(e.code!=='KeyF'||e.repeat||!near)return;
-    if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.isContentEditable))return;
-    e.preventDefault();near.open();
-  });
+  // --- solid: bodies and hands collide with the mirror frame, info board frame, table top and legs ---
+  {
+    const arr=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+    solids.forEach(o=>{o.updateMatrixWorld(true);const pos=o.geometry.attributes.position,idx=o.geometry.index;
+      for(let i=0;i+2<idx.count;i+=3){a.fromBufferAttribute(pos,idx.getX(i)).applyMatrix4(o.matrixWorld);b.fromBufferAttribute(pos,idx.getX(i+1)).applyMatrix4(o.matrixWorld);c.fromBufferAttribute(pos,idx.getX(i+2)).applyMatrix4(o.matrixWorld);
+        arr.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z)}});
+    MapCol.addTriangles(new Float32Array(arr));
+  }
 }
 // ---------- gorilla rig (arm bones aimed at a target direction) ----------
 function makeGorilla(src=playerGltf,quiet=false){
@@ -3186,7 +3149,7 @@ renderer.setAnimationLoop(()=>{
   blinkTick();const dt=Math.max(1e-4,Math.min(clock.getDelta(),1/30));t+=dt; // never 0 (the first frame) so nothing divides by zero
   try{if(renderer.xr.isPresenting)stepVR(dt);else stepPlayer(dt)}catch(e){reportErr('movement',e)}
   try{if(P.g.spin)P.g.spin.rotation.y+=dt*25;
-  voidTick();afkTick();furTick(t);stepRemotes(dt);mocapTick();chatTick(dt);netTick(dt);gameTick(dt);voiceTick();vrMenuTick(dt);camTick(dt);stumpTick(dt);kbTick(dt);lbTick(dt)}catch(e){reportErr('update',e)}
+  voidTick();afkTick();furTick(t);stepRemotes(dt);mocapTick();chatTick(dt);netTick(dt);gameTick(dt);voiceTick();vrMenuTick(dt);camTick(dt);kbTick(dt);lbTick(dt)}catch(e){reportErr('update',e)}
   const f=V(-Math.sin(P.yaw),0,-Math.cos(P.yaw));
   if(renderer.xr.isPresenting){}
   else if(P.third){cam.position.copy(P.pos).addScaledVector(f,-3.2*SIZE).add(V(0,1.4*SIZE,0));cam.lookAt(P.pos)}
