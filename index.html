@@ -388,23 +388,23 @@ const stumpSolids=[];
     const fr=new THREE.Mesh(new THREE.BoxGeometry(BW+0.2,BH+0.2,m.back),new THREE.MeshStandardMaterial({color:0x111827,roughness:0.7}));fr.position.z=-m.back/2;g.add(fr);
     const greenP=new THREE.Mesh(new THREE.PlaneGeometry(BW,BH),new THREE.MeshBasicMaterial({color:0x00b140}));greenP.position.z=0.01;g.add(greenP);
     // anchor desk, based on the news-desk photo: wide shallow white oval, top overhangs a tapered body, on a big round floor platform
-    const DH=0.8; // desk top height in metres (was 1.01). Change this one number to raise / lower the desk
+    const DH=0.65; // desk top height in metres (was 1.01). Change this one number to raise / lower the desk
     const dg=new THREE.Group();dg.position.set(m.x+m.nx*2.0,FY,m.z+m.nz*2.0);dg.rotation.y=m.yaw;scene.add(dg);
     const white=new THREE.MeshStandardMaterial({color:0xffffff,roughness:0.35}),body=new THREE.MeshStandardMaterial({color:0xe3e5e8,roughness:0.5}),
       plat=new THREE.MeshStandardMaterial({color:0xf2f3f5,roughness:0.45}),edge=new THREE.MeshStandardMaterial({color:0xbfc4cb,roughness:0.5});
-    const oval=(rt,rb,h,y,mat,sx,sz,solid)=>{const o=new THREE.Mesh(new THREE.CylinderGeometry(rt,rb,h,64),mat);o.position.y=y;o.scale.set(sx,1,sz);dg.add(o);if(solid)solids.push(o);return o};
+    const DS=0.72; // desk width/depth scale. Change this one number to make the desk wider / narrower
+    const oval=(rt,rb,h,y,mat,sx,sz,solid)=>{const o=new THREE.Mesh(new THREE.CylinderGeometry(rt,rb,h,64),mat);o.position.y=y;o.scale.set(sx*DS,1,sz*DS);dg.add(o);if(solid)solids.push(o);return o};
     oval(1,1,0.025,0.0125,edge,2.25,1.35,false);           // platform edge (visual only, walk over it)
     oval(1,1,0.02,0.035,plat,2.2,1.3,false);                // platform top
     const bh=DH-0.095;oval(1,0.86,bh,0.045+bh/2,body,1.5,0.6,true); // desk body, narrower at the bottom like the photo
     oval(1,1,0.05,DH-0.025,white,1.62,0.7,true);              // desk top lip (overhangs the body)
-    const mon=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.3,0.06),new THREE.MeshStandardMaterial({color:0x0b0b0b,roughness:0.4}));mon.position.set(0,DH+0.15,-0.2);dg.add(mon);
     const labelTex=t=>{const lc=document.createElement('canvas');lc.width=256;lc.height=128;const lx=lc.getContext('2d');lx.fillStyle='#fff';lx.font='54px '+FONT;lx.textAlign='center';lx.textBaseline='middle';lx.fillText(t,128,66,240);const lt=new THREE.CanvasTexture(lc);lt.colorSpace=THREE.SRGBColorSpace;return lt};
     const mkBtn=(lx,t)=>{
-      const b=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.04,0.17),new THREE.MeshBasicMaterial({color:0x333333}));b.position.set(lx,DH+0.02,0.25);dg.add(b);
-      const l=new THREE.Mesh(new THREE.PlaneGeometry(0.28,0.14),new THREE.MeshBasicMaterial({map:labelTex(t),transparent:true}));l.rotation.x=-Math.PI/2;l.position.set(lx,DH+0.043,0.25);dg.add(l);
+      const b=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.04,0.17),new THREE.MeshBasicMaterial({color:0x333333}));b.position.set(lx,DH+0.02,0.16);dg.add(b);
+      const l=new THREE.Mesh(new THREE.PlaneGeometry(0.28,0.14),new THREE.MeshBasicMaterial({map:labelTex(t),transparent:true}));l.rotation.x=-Math.PI/2;l.position.set(lx,DH+0.043,0.16);dg.add(l);
       return b;
     };
-    const bN=mkBtn(-0.5,'NONE'),bG=mkBtn(0.5,'GREEN');
+    const bN=mkBtn(-0.38,'NONE'),bG=mkBtn(0.38,'GREEN');
     dg.updateMatrixWorld(true);
     const pN=bN.getWorldPosition(new THREE.Vector3()),pG=bG.getWorldPosition(new THREE.Vector3());
     let mode=0; // 0 = no background (normal stump wall), 1 = green screen
