@@ -319,10 +319,11 @@ function groundBelow(x,z,referenceY){
 }
 
 // ---------- stump interior layout (from the layout sketch) ----------
-// Clustered on the back half of the stump, doorway side left open: mirror | info board | recording table (left to right as you face the back wall).
+// Clustered on the back half of the stump, doorway side left open: mirror | rules board | news set (recording desk + backdrop) (left to right as you face the back wall).
 // Everything is placed against the real inner wall of the stump: WALL_R is the measured distance from the stump centre to the inner wall
 // every 5 degrees (angle = atan2(z,x), so 0 = +X, 90 = +Z = the doorway, 180 = -X, 270 = -Z = back wall). Re-measure it if the stump model changes.
 let selfMirror=null;
+let stumpTick=()=>{};
 const STUMP={c:{x:-2.5,z:-20.17},floor:1.17};
 const stumpSolids=[];
 {
@@ -368,22 +369,67 @@ const stumpSolids=[];
     mir.position.set(m.x+m.nx*0.01,FY+1.4,m.z+m.nz*0.01);mir.rotation.y=m.yaw;scene.add(mir);selfMirror=mir;try{mir.getRenderTarget().stencilBuffer=true}catch(e){}
     box(3.3,2.9,m.back,wood,m.x-m.nx*m.back/2,FY+1.15,m.z-m.nz*m.back/2,m.yaw);
   }
-  // --- info board: middle of the back wall ---
+  // --- rules board: middle of the back wall ---
   {
     const m=mount(270,2.8);
     board(m,2.6,1.6,1.95,(x,W,H)=>{
       x.fillStyle='#2b1a0c';x.fillRect(0,0,W,H);x.strokeStyle='#d9a45b';x.lineWidth=10;x.strokeRect(14,14,W-28,H-28);
-      x.textAlign='center';x.textBaseline='middle';x.fillStyle='#ffd54a';x.font='54px '+FONT;x.fillText('WEBTAG',W/2,H*0.14);
-      x.fillStyle='#fff';x.font='30px '+FONT;
-      ['WASD  move','Space  jump','Q / E + mouse  arms','Space by wall  wall jump','P  third person','T  mic     M  menu','Enter or /  chat'].forEach((l,i)=>x.fillText(l,W/2,H*0.29+i*H*0.106,W-80));
+      x.textBaseline='middle';x.textAlign='center';x.fillStyle='#ffd54a';x.font='58px '+FONT;x.fillText('SERVER RULES',W/2,H*0.15,W-80);
+      x.fillStyle='#d9a45b';x.fillRect(80,H*0.26,W-160,5);
+      x.textAlign='left';x.fillStyle='#fff';x.font='38px '+FONT;
+      ['1. Be respectful','2. No doxing','3. No hate speech','4. Keep it appropriate'].forEach((l,i)=>x.fillText(l,90,H*0.42+i*H*0.17,W-180));
     });
   }
-  // --- recording table: right wall ---
+  // --- news set (recording): backdrop wall + anchor desk. Two buttons on the desk: NEWS backdrop / GREEN screen (touch with a hand; only changes YOUR view) ---
   {
-    const m=mount(314,1.9),px=m.x+m.nx*0.5,pz=m.z+m.nz*0.5;
-    box(1.7,0.08,0.8,woodLight,px,FY+0.9,pz,m.yaw);
-    for(const sx of [-1,1])for(const sz of [-1,1])box(0.08,0.86,0.08,wood,px+m.tx*sx*0.75+m.nx*sz*0.3,FY+0.43,pz+m.tz*sx*0.75+m.nz*sz*0.3,m.yaw);
-    board(m,1.8,0.6,2.0,paintSign('RECORDING TABLE',['VR: Menu > Bring camera to me']));
+    const BW=4.0,BH=3.0,BY=1.6,m=mount(330,BW);
+    const g=new THREE.Group();g.position.set(m.x,FY+BY,m.z);g.rotation.y=m.yaw;scene.add(g);
+    const fr=new THREE.Mesh(new THREE.BoxGeometry(BW+0.2,BH+0.2,m.back),new THREE.MeshStandardMaterial({color:0x111827,roughness:0.7}));fr.position.z=-m.back/2;g.add(fr);solids.push(fr);
+    // news backdrop picture
+    const cw=1024,ch=768,c=document.createElement('canvas');c.width=cw;c.height=ch;const x=c.getContext('2d');
+    const gr=x.createRadialGradient(cw/2,ch*0.55,20,cw/2,ch*0.55,cw*0.78);gr.addColorStop(0,'#3a95ff');gr.addColorStop(1,'#071e6e');x.fillStyle=gr;x.fillRect(0,0,cw,ch);
+    for(let i=0;i<28;i+=2){x.fillStyle='rgba(255,255,255,0.07)';x.beginPath();x.moveTo(cw/2,ch*0.55);x.arc(cw/2,ch*0.55,cw,i*Math.PI/14,(i+1)*Math.PI/14);x.closePath();x.fill()}
+    x.strokeStyle='#04123a';x.lineWidth=8;for(let k=0;k<=4;k++){x.beginPath();x.moveTo(cw*k/4,0);x.lineTo(cw*k/4,ch);x.stroke()}for(let k=0;k<=3;k++){x.beginPath();x.moveTo(0,ch*k/3);x.lineTo(cw,ch*k/3);x.stroke()}
+    x.textAlign='center';x.textBaseline='middle';
+    x.fillStyle='#fff';x.fillRect(cw*0.2,ch*0.15,cw*0.28,ch*0.075);x.fillStyle='#e5392b';x.font='italic 900 44px Arial, sans-serif';x.fillText('BREAKING',cw*0.34,ch*0.188);
+    x.fillStyle='#c4161c';x.beginPath();x.moveTo(cw*0.22,ch*0.27);x.lineTo(cw*0.84,ch*0.27);x.lineTo(cw*0.79,ch*0.46);x.lineTo(cw*0.17,ch*0.46);x.closePath();x.fill();
+    x.fillStyle='#fff';x.font='italic 900 130px Arial, sans-serif';x.fillText('NEWS',cw*0.5,ch*0.37);
+    x.fillStyle='#8e0f14';x.fillRect(cw*0.66,ch*0.48,cw*0.13,ch*0.055);x.fillStyle='#fff';x.font='italic 900 34px Arial, sans-serif';x.fillText('LIVE',cw*0.725,ch*0.508);
+    x.fillStyle='rgba(255,255,255,0.8)';x.font='28px '+FONT;x.fillText('WEBTAG',cw*0.5,ch*0.9);
+    const tx=new THREE.CanvasTexture(c);tx.colorSpace=THREE.SRGBColorSpace;tx.anisotropy=4;
+    const newsP=new THREE.Mesh(new THREE.PlaneGeometry(BW,BH),new THREE.MeshBasicMaterial({map:tx}));newsP.position.z=0.01;g.add(newsP);
+    const greenP=new THREE.Mesh(new THREE.PlaneGeometry(BW,BH),new THREE.MeshBasicMaterial({color:0x00b140}));greenP.position.z=0.012;greenP.visible=false;g.add(greenP);
+    // anchor desk: white oval on a low platform
+    const dg=new THREE.Group();dg.position.set(m.x+m.nx*2.0,FY,m.z+m.nz*2.0);dg.rotation.y=m.yaw;scene.add(dg);
+    const white=new THREE.MeshStandardMaterial({color:0xf2f2f2,roughness:0.45}),silver=new THREE.MeshStandardMaterial({color:0xcfd4da,roughness:0.35});
+    const cyl=(h,y,mat,sx,sz,solid)=>{const o=new THREE.Mesh(new THREE.CylinderGeometry(1,1,h,48),mat);o.position.y=y;o.scale.set(sx,1,sz);dg.add(o);if(solid)solids.push(o);return o};
+    cyl(0.05,0.025,white,1.75,1.0,false);   // platform (visual only, walk over it)
+    cyl(0.9,0.5,white,1.45,0.62,true);      // desk body
+    cyl(0.06,0.98,silver,1.5,0.66,true);    // desk top (surface at 1.01 m)
+    const mon=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.3,0.06),new THREE.MeshStandardMaterial({color:0x0b0b0b,roughness:0.4}));mon.position.set(0,1.16,-0.15);dg.add(mon);
+    const labelTex=(t,col)=>{const lc=document.createElement('canvas');lc.width=256;lc.height=128;const lx=lc.getContext('2d');lx.fillStyle='#fff';lx.font='54px '+FONT;lx.textAlign='center';lx.textBaseline='middle';lx.fillText(t,128,66,240);const lt=new THREE.CanvasTexture(lc);lt.colorSpace=THREE.SRGBColorSpace;return lt};
+    const mkBtn=(lx,t)=>{
+      const b=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.04,0.17),new THREE.MeshBasicMaterial({color:0x333333}));b.position.set(lx,1.03,0.25);dg.add(b);
+      const l=new THREE.Mesh(new THREE.PlaneGeometry(0.28,0.14),new THREE.MeshBasicMaterial({map:labelTex(t),transparent:true}));l.rotation.x=-Math.PI/2;l.position.set(lx,1.053,0.25);dg.add(l);
+      return b;
+    };
+    const bN=mkBtn(-0.5,'NEWS'),bG=mkBtn(0.5,'GREEN');
+    dg.updateMatrixWorld(true);
+    const pN=bN.getWorldPosition(new THREE.Vector3()),pG=bG.getWorldPosition(new THREE.Vector3());
+    let mode=1; // 1 = news backdrop, 2 = green screen, 0 = bare wall
+    const paint=()=>{newsP.visible=mode===1;greenP.visible=mode===2;bN.material.color.setHex(mode===1?0x2f6bff:0x14275e);bG.material.color.setHex(mode===2?0x1faa4a:0x0e3a1c)};
+    paint();
+    let inN=false,inG=false,cool=0;const wv=new THREE.Vector3();
+    stumpTick=dt=>{
+      if(cool>0)cool-=dt;
+      let hn=false,hg=false;
+      try{for(let k=0;k<2;k++){const w=P.g.rig.wrist[k];if(!w)continue;w.getWorldPosition(wv);if(wv.distanceTo(pN)<0.2)hn=true;if(wv.distanceTo(pG)<0.2)hg=true}}catch(e){return}
+      if(cool<=0){
+        if(hn&&!inN){mode=mode===1?0:1;paint();cool=0.3}
+        else if(hg&&!inG){mode=mode===2?0:2;paint();cool=0.3}
+      }
+      inN=hn;inG=hg;
+    };
   }
   // --- solid: bodies and hands collide with the mirror frame, info board frame, table top and legs ---
   {
@@ -3149,7 +3195,7 @@ renderer.setAnimationLoop(()=>{
   blinkTick();const dt=Math.max(1e-4,Math.min(clock.getDelta(),1/30));t+=dt; // never 0 (the first frame) so nothing divides by zero
   try{if(renderer.xr.isPresenting)stepVR(dt);else stepPlayer(dt)}catch(e){reportErr('movement',e)}
   try{if(P.g.spin)P.g.spin.rotation.y+=dt*25;
-  voidTick();afkTick();furTick(t);stepRemotes(dt);mocapTick();chatTick(dt);netTick(dt);gameTick(dt);voiceTick();vrMenuTick(dt);camTick(dt);kbTick(dt);lbTick(dt)}catch(e){reportErr('update',e)}
+  voidTick();afkTick();furTick(t);stepRemotes(dt);mocapTick();chatTick(dt);netTick(dt);gameTick(dt);voiceTick();vrMenuTick(dt);camTick(dt);stumpTick(dt);kbTick(dt);lbTick(dt)}catch(e){reportErr('update',e)}
   const f=V(-Math.sin(P.yaw),0,-Math.cos(P.yaw));
   if(renderer.xr.isPresenting){}
   else if(P.third){cam.position.copy(P.pos).addScaledVector(f,-3.2*SIZE).add(V(0,1.4*SIZE,0));cam.lookAt(P.pos)}
