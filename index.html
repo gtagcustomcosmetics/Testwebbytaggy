@@ -324,7 +324,7 @@ let selfMirror=null;
   const mx=-1.743,mz=-24.466,ry=-0.1745; // ry turns the mirror to face the middle of the stump; frame back sits ~3 cm off the wall at its closest point
   const base=hgt(mx,mz,3); // stump floor (start the ray inside the stump so the roof/rim doesn't count as ground)
   const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:1024,textureHeight:768,color:0xdddddd});
-  mir.position.set(mx,base+1.4,mz);mir.rotation.y=ry;scene.add(mir);selfMirror=mir;
+  mir.position.set(mx,base+1.4,mz);mir.rotation.y=ry;scene.add(mir);selfMirror=mir;try{mir.getRenderTarget().stencilBuffer=true}catch(e){}
   const fr=new THREE.Mesh(new THREE.BoxGeometry(3.3,2.9,0.12),new THREE.MeshStandardMaterial({color:0x5a3a1e,roughness:0.8}));
   fr.position.set(mx-Math.sin(ry)*0.07,base+1.15,mz-Math.cos(ry)*0.07);fr.rotation.y=ry;scene.add(fr);
 }
@@ -566,13 +566,14 @@ const SHIRT_REF_H=0.3764,SHIRT_ADJ={x:0,y:0,z:0,s:1};
 /* SHIRT_FAT: how much the shirt is puffed out so the body/arm under it can't poke through (1 = exactly as made in Blender). Sleeves puff around the arm's length axis, the body puffs left-right and front-back (not up/down). */
 const SHIRT_FAT={sleeve:1.12,body:1.03};
 let shirtGltf=null;
-(async()=>{ // loads in the background (never blocks the game starting); looks in Cosmetics/ first, then next to index.html, gives up after 15 s
-  const t=new Promise(r=>setTimeout(()=>r(null),15000));
-  const g=await Promise.race([(async()=>(await loadHat('MOMKESHIRT.glb'))||await new GLTFLoader().loadAsync('MOMKESHIRT.glb').catch(e=>{console.warn('MOMKESHIRT.glb failed to load',e);return null}))(),t]);
-  if(!g){console.warn('MOMKESHIRT.glb not available - shirt skipped');return}
+let shirtState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Shirt button so you can tell why it isn't showing)
+(async()=>{ // loads in the background (never blocks the game starting); looks in Cosmetics/ first, then next to index.html. No time limit: a slow connection still gets the shirt once it arrives
+  const g=(await loadHat('MOMKESHIRT.glb'))||await new GLTFLoader().loadAsync('MOMKESHIRT.glb').catch(e=>{console.warn('MOMKESHIRT.glb failed to load',e);return null});
+  if(!g||!g.scene){console.warn('MOMKESHIRT.glb not available - shirt skipped');shirtState='fail';try{wearHat()}catch(e){}return}
+  shirtState='ok';
   g.scene.traverse(o=>{if(o.isMesh){o.frustumCulled=false;[].concat(o.material).forEach(m=>{m.polygonOffset=true;m.polygonOffsetFactor=-4;m.polygonOffsetUnits=-4})}}); // pulled a hair toward the camera so it never z-fights the body underneath
   shirtGltf=g;
-  try{setShirt(P.g,cos.shirt);remotes.forEach(r=>{if(r.wantShirt)setShirt(r.g,1)})}catch(e){console.warn('shirt apply failed',e)}
+  try{P.g.shirtOn=undefined;setShirt(P.g,cos.shirt);remotes.forEach(r=>{if(r.wantShirt){r.g.shirtOn=undefined;setShirt(r.g,1)}});wearHat()}catch(e){console.warn('shirt apply failed',e)}
 })();
 function setShirt(g,on){
   on=on?1:0;
@@ -583,9 +584,9 @@ function setShirt(g,on){
   if(!on)return;
   try{
     const rig=g.rig,grp=g.group;
-    if(!rig.upRest||!rig.upRest[0]||!rig.upRest[1])return;
+    if(!rig.upRest||!rig.upRest[0]||!rig.upRest[1]){g.shirtOn=0;console.warn('shirt: skin has no upper-arm bones');return}
     const k=Math.max(0.3,rig.headRestY)/SHIRT_REF_H; // same size yardstick as the chest badge (a different skin gets the shirt scaled to match)
-    const src=clone(shirtGltf.scene),root=new THREE.Group();
+    const src=clone(shirtGltf.scene),root=new THREE.Group();root.userData.isShirt=true;
     root.scale.setScalar(k*SHIRT_ADJ.s);root.position.set(SHIRT_ADJ.x*k,SHIRT_ADJ.y*k,SHIRT_ADJ.z*k);
     root.add(src);grp.add(root);grp.updateMatrixWorld(true);
     const gi=new THREE.Matrix4().copy(grp.matrixWorld).invert(),objs=[root],sleeves=[];
@@ -599,7 +600,7 @@ function setShirt(g,on){
       rig.upper[side].add(n);sleeves.push(n);
     });
     g.shirtObjs=objs.concat(sleeves);g.shirtSleeves=sleeves;
-  }catch(e){console.warn('shirt setup failed',e)}
+  }catch(e){console.warn('shirt setup failed',e);g.shirtOn=0;if(g.group)[...g.group.children].forEach(c=>{if(c.userData.isShirt)g.group.remove(c)})}
 }
 function setHat(g,hi,ci){
   if(g.hatObj){g.rig.head.remove(g.hatObj);g.hatObj=null;g.spin=null}
@@ -628,9 +629,11 @@ let badgeOn=0; // 0 = no badge, 1 = owner badge, 2 = CC badge (on the chest). Wh
 try{const v=+localStorage.getItem('monkeBadge');if(v===1||v===2)badgeOn=v}catch(e){}
 try{const sv=JSON.parse(localStorage.getItem('monkeCos')||'{}');if(sv.hat>=0&&sv.hat<hatDefs.length)cos.hat=sv.hat|0;if(sv.col>=0&&sv.col<COLS.length)cos.col=sv.col|0;if(typeof sv.fur==='number')cos.fur=(sv.fur===0xffffff&&!sv.fv2)?FUR_ORIG:sv.fur;if(sv.shirtv===2&&(sv.shirt===0||sv.shirt===1))cos.shirt=sv.shirt;cos.shirtv=2;cos.fv2=1}catch(e){}
 const cosEl=document.createElement('div');cosEl.id='cos';
-cosEl.innerHTML='<b>Wardrobe</b><div id="hl"></div><div id="cl"></div><b>Fur color</b><div id="fl"></div><small>Check yourself in the mirror!<br>Click outside this box to play.</small>';
+cosEl.innerHTML='<b>Wardrobe</b><div id="hl"></div><div id="sl"></div><div id="cl"></div><b>Fur color</b><div id="fl"></div><small>Check yourself in the mirror!<br>Click outside this box to play.</small>';
 $('help').appendChild(cosEl);['click','mousedown'].forEach(ev=>cosEl.addEventListener(ev,e=>e.stopPropagation()));
 hatDefs.forEach((h,i)=>{const b=document.createElement('button');b.textContent=h[0];b.onclick=()=>{cos.hat=i;wearHat()};$('hl').appendChild(b)});
+{const b=document.createElement('button');b.id='shirtbtn';b.onclick=()=>{cos.shirt=cos.shirt?0:1;wearHat()};$('sl').appendChild(b)} // Shirt: normal wardrobe item (everyone has it)
+const shirtLabel=()=>'Shirt'+(shirtState==='fail'?' (file missing)':shirtState==='loading'&&cos.shirt?' (loading...)':'');
 COLS.forEach((c,i)=>{const d=document.createElement('span');d.className='sw';d.style.background='#'+c.toString(16).padStart(6,'0');d.onclick=()=>{cos.col=i;wearHat()};$('cl').appendChild(d)});
 const FURS=[FUR_ORIG,0xffffff,0xe8742a,0xd62f2f,0xff7eb6,0x9b59b6,0x3b7ddd,0x25c4e8,0x2ecc71,0xb6e63a,0xf6d32d,0x8a5a2b,0x2b2b2b,-1];
 FURS.forEach(v=>{const d=document.createElement('span');d.className='sw';d.dataset.v=v;d.title=v===FUR_ORIG?'Original':v===0xffffff?'White':v<0?'Rainbow':'';
@@ -640,6 +643,7 @@ fp.oninput=()=>{cos.fur=parseInt(fp.value.slice(1),16);wearHat()};$('fl').append
 function wearHat(){
   setHat(P.g,cos.hat,cos.col);setFur(P.g,cos.fur);setShirt(P.g,cos.shirt);netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt});
   [...$('hl').children].forEach((b,i)=>b.classList.toggle('on',i===cos.hat));
+  {const sb=$('shirtbtn');if(sb){sb.textContent=shirtLabel();sb.classList.toggle('on',cos.shirt===1)}}
   [...$('cl').children].forEach((d,i)=>d.classList.toggle('on',i===cos.col));
   [...$('fl').children].forEach(d=>{if(d.dataset.v!==undefined)d.classList.toggle('on',+d.dataset.v===cos.fur)});
   try{localStorage.setItem('monkeCos',JSON.stringify(cos))}catch(e){}
@@ -816,11 +820,29 @@ function updateTagVis(){ // runs every frame: a remote name is visible unless th
   remotes.forEach(r=>{if(!r.tag)return;r.tag.getWorldPosition(_tvW);
     const dx=_tvC.x-_tvW.x,dy=_tvC.y-_tvW.y,dz=_tvC.z-_tvW.z,l=Math.hypot(dx,dy,dz)||1,k=0.12/l; // stop 12 cm short of the chest so the body's own surface never counts
     r.tag.visible=!MapCol.blocked(_tvC.x,_tvC.y,_tvC.z,_tvW.x+dx*k,_tvW.y+dy*k,_tvW.z+dz*k)});
-  /* speech bubbles + speaker icon ignore the depth buffer (so hats can't hide them), so the map check has to hide them instead, same as the name tags */
-  remotes.forEach(r=>{const g=r.g;if(!g||(!g.spk&&!(g.chat&&g.chat.length)))return;
-    g.group.localToWorld(_bvW.set(0,headSpot(g).y,0));
-    const dx=_tvC.x-_bvW.x,dy=_tvC.y-_bvW.y,dz=_tvC.z-_bvW.z,l=Math.hypot(dx,dy,dz)||1,k=0.12/l;
-    if(MapCol.blocked(_tvC.x,_tvC.y,_tvC.z,_bvW.x+dx*k,_bvW.y+dy*k,_bvW.z+dz*k)){if(g.spk)g.spk.visible=false;if(g.chat)g.chat.forEach(b=>{b.sp.visible=false})}})
+  iconStencilPlayers(P.g);remotes.forEach(r=>iconStencilPlayers(r.g));
+}
+/* Icons above the head (speech bubbles, speaker icon): hidden by walls/map, but drawn OVER players and their cosmetics.
+   How: each icon has an invisible twin drawn in the opaque pass right after the map (renderOrder 1). It depth-tests against the map
+   only and stamps the stencil buffer where the icon is visible. Every player mesh (body, hats, shirt, stick, badge...) draws after
+   it (renderOrder 2) and skips stamped pixels, so players never cover an icon; the real, see-through icon then draws on top. */
+function mkIcon(map){
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map,transparent:true,depthTest:true,depthWrite:false,fog:false,opacity:0}));
+  sp.center.set(0.5,0);sp.renderOrder=11;sp.frustumCulled=false;sp.userData.isIcon=true;
+  const mk=new THREE.Sprite(new THREE.SpriteMaterial({map,transparent:false,alphaTest:0.02,colorWrite:false,depthTest:true,depthWrite:false,fog:false,opacity:0,
+    stencilWrite:true,stencilRef:1,stencilFunc:THREE.AlwaysStencilFunc,stencilZPass:THREE.ReplaceStencilOp}));
+  mk.center.set(0.5,0);mk.renderOrder=1;mk.frustumCulled=false;mk.userData.isIcon=true;sp.add(mk);sp.userData.mask=mk;
+  return sp;
+}
+function icOp(sp,v){sp.material.opacity=v;const m=sp.userData.mask;if(m)m.material.opacity=v}
+function iconStencilPlayers(g){ // runs every frame (cheap): new hats/shirts/sticks get picked up automatically
+  if(!g||!g.group)return;
+  g.group.traverse(o=>{
+    if(!(o.isMesh||o.isSkinnedMesh)||o.userData.isTag)return;
+    const ms=Array.isArray(o.material)?o.material:[o.material];
+    if(!ms[0]||!ms[0].transparent)o.renderOrder=2;
+    ms.forEach(m=>{if(m&&!m.userData.icSt){m.userData.icSt=1;m.stencilWrite=true;m.stencilRef=1;m.stencilFunc=THREE.NotEqualStencilFunc;m.stencilWriteMask=0;m.stencilFail=m.stencilZFail=m.stencilZPass=THREE.KeepStencilOp}});
+  });
 }
 const _bvW=new THREE.Vector3();
 const TAG_UP=1.75,TAG_BILL_W=0.9; // height above the model origin / width, both as a fraction of head-bone height. Raise TAG_UP if a tall hat covers it.
@@ -899,8 +921,7 @@ function chatBubble(g,txt){
   cx.font=font;cx.fillStyle='#111';cx.textAlign='center';cx.textBaseline='middle';
   lines.forEach((l,i)=>cx.fillText(l,mx,Y+PAD+LH*i+LH/2-3));
   const tx=new THREE.CanvasTexture(c);tx.colorSpace=THREE.SRGBColorSpace;tx.wrapS=THREE.RepeatWrapping; // wrapS so the mirror pass can flip it
-  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tx,transparent:true,depthTest:false,depthWrite:false,fog:false,opacity:0}));
-  sp.center.set(0.5,0);sp.renderOrder=11;sp.frustumCulled=false;
+  const sp=mkIcon(tx);
   const hs=headSpot(g),H=hs.w/TAG_BILL_W,sw=H*CHAT_BW*(c.width/W),sh=sw*c.height/c.width;
   sp.scale.set(sw,sh,1);
   const b={sp,sw,h:sh,age:0,fade:false,a:0,y:hs.y+0.08*H};sp.position.set(0,b.y,0);
@@ -921,8 +942,8 @@ function chatTickG(g,dt,show){
   chatLayout(g,k);
   for(let i=g.chat.length-1;i>=0;i--){const b=g.chat[i];b.age+=dt;if(b.age>CHAT_LIFE)b.fade=true;
     b.a=b.fade?b.a-dt*2.2:Math.min(1,b.a+dt*6);
-    if(b.a<=0&&b.fade){g.group.remove(b.sp);b.sp.material.map.dispose();b.sp.material.dispose();g.chat.splice(i,1);continue}
-    b.y+=(b.ty-b.y)*Math.min(1,dt*10);b.sp.position.y=b.y;b.sp.scale.set(b.sw*k,b.h*k,1);b.sp.material.opacity=Math.max(0,b.a)*df;b.sp.visible=show&&df>0}
+    if(b.a<=0&&b.fade){g.group.remove(b.sp);b.sp.material.map.dispose();b.sp.material.dispose();if(b.sp.userData.mask)b.sp.userData.mask.material.dispose();g.chat.splice(i,1);continue}
+    b.y+=(b.ty-b.y)*Math.min(1,dt*10);b.sp.position.y=b.y;b.sp.scale.set(b.sw*k,b.h*k,1);icOp(b.sp,Math.max(0,b.a)*df);b.sp.visible=show&&df>0}
 }
 // ---------- AFK kick + fall-out-of-the-map respawn ----------
 function afkWake(){afk.t=performance.now();if(afk.kicked){afk.kicked=false;try{chatLog('','Welcome back! Rejoining...',true)}catch(e){}try{joinLobby()}catch(e){}}}
@@ -974,13 +995,12 @@ function spkSet(g,k,df,vis){ // size / place / fade the icon for one viewpoint
   const sp=g.spk;if(!sp)return;
   const hs=headSpot(g),H=hs.w/TAG_BILL_W,w=H*SPK_SIZE*k;
   sp.scale.set(w,w,1);sp.position.set(0,hs.y+0.08*H,0);
-  sp.material.opacity=(g.spkA||0)*df;sp.visible=vis&&df>0&&(g.spkA||0)>0.01;
+  icOp(sp,(g.spkA||0)*df);sp.visible=vis&&df>0&&(g.spkA||0)>0.01;
 }
 function spkTickG(g,talking,vis,dt){
   if(!g.spk){
     if(!talking)return;
-    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:spkTexture(),transparent:true,depthTest:false,depthWrite:false,fog:false,opacity:0}));
-    sp.center.set(0.5,0);sp.renderOrder=11;sp.frustumCulled=false;sp.visible=false;g.group.add(sp);g.spk=sp;g.spkA=0;
+    const sp=mkIcon(spkTexture());sp.visible=false;g.group.add(sp);g.spk=sp;g.spkA=0;
   }
   g.spkA+=((talking?1:0)-g.spkA)*Math.min(1,dt*12);
   g.group.getWorldPosition(_chW);const dist=_chW.distanceTo(_chC),
@@ -1001,7 +1021,7 @@ function chatPass(on,showOwn){ // camera captures: size/fade the bubbles from th
       df=dist<=CHAT_FADE0?1:dist>=CHAT_FADE1?0:1-(dist-CHAT_FADE0)/(CHAT_FADE1-CHAT_FADE0);
     spkSet(g,k,df,vis);if(!g.chat||!g.chat.length)return;
     chatLayout(g,k);
-    g.chat.forEach(b=>{b.sp.scale.set(b.sw*k,b.h*k,1);b.sp.position.y=on?b.ty:b.y;b.sp.material.opacity=Math.max(0,b.a)*df;b.sp.visible=vis&&df>0&&b.a>0})};
+    g.chat.forEach(b=>{b.sp.scale.set(b.sw*k,b.h*k,1);b.sp.position.y=on?b.ty:b.y;icOp(b.sp,Math.max(0,b.a)*df);b.sp.visible=vis&&df>0&&b.a>0})};
   go(P.g,on?showOwn:!!P.third);remotes.forEach((r,id)=>go(r.g,!mutedIds.has(id)));
 }
 function chatFlip(f){ // mirror pass: flip the text so it reads the right way, and show your own bubbles in the mirror
@@ -2218,7 +2238,8 @@ const NAMES_BASE=[{id:'nm_name',x:40,y:66,w:432,h:46},{id:'nm_code',x:40,y:118,w
 const NAMES_IN=NAMES_BASE.concat([{id:'nm_email',x:40,y:342,w:432,h:40},{id:'nm_pass',x:40,y:388,w:432,h:40},{id:'nm_in',x:40,y:434,w:212,h:40},{id:'nm_up',x:260,y:434,w:212,h:40},{id:'nm_dc',x:40,y:480,w:432,h:40},{...NAMES_BACK,y:528}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
 const namesBtns=()=>myUid?NAMES_OUT:NAMES_IN;
 const _shirtBtnCache=new WeakMap();
-function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){const m=a.reduce((t,b)=>Math.max(t,b.y+b.h),0);r=a.concat([{id:'shirt',x:40,y:m+6,w:432,h:44}]);_shirtBtnCache.set(a,r)}return r} // Shirt toggle: its own row under whatever the cosmetics page already has
+const SHIRT_BTN={id:'shirt',x:33,y:84+Math.ceil(hatDefs.length/7)*66+2,w:444,h:36}; // Shirt toggle: a normal wardrobe item, right under the hat thumbnails
+function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){r=[SHIRT_BTN].concat(a);_shirtBtnCache.set(a,r)}return r}
 let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='names'?namesBtns():mainBtns();
 let menuHover=-1,menuDrawKey='',menuOpen=false,mPrevReq=false,mArm=false;const mPrevTrig=[false,false];
 function rr(x,y,w,h,r){menuCx.beginPath();menuCx.moveTo(x+r,y);menuCx.arcTo(x+w,y,x+w,y+h,r);menuCx.arcTo(x+w,y+h,x,y+h,r);menuCx.arcTo(x,y+h,x,y,r);menuCx.arcTo(x,y,x+w,y,r);menuCx.closePath()}
@@ -2246,7 +2267,7 @@ function hatThumb(hi,ci){
   return c;
 }
 function drawMenu(){
-  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel();
+  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel();
   if(key===menuDrawKey)return;menuDrawKey=key;
   const x=menuCx;x.clearRect(0,0,MW,MH);
   x.fillStyle='rgba(0,0,0,.88)';rr(0,0,MW,MH,28);x.fill();
@@ -2270,8 +2291,11 @@ function drawMenu(){
           x.fillStyle=g}
         else x.fillStyle='#'+v.toString(16).padStart(6,'0');
         rr(b.x,b.y,b.w,b.h,8);x.fill();
-      }else if(k==='stick'||k==='ostick'||k==='obadge'||k==='ccbadge'||k==='shirt'){
-        const on=k==='shirt'?cos.shirt===1:k==='stick'?stickOn===1:k==='ostick'?stickOn===2:k==='ccbadge'?badgeOn===2:badgeOn===1;x.fillStyle=on?'#3ecf6a':'#d9534f';rr(b.x,b.y,b.w,b.h,12);x.fill();
+      }else if(k==='shirt'){ // wardrobe item: drawn like the hat tiles, yellow outline when worn
+        sel=cos.shirt===1;x.fillStyle='#2e2e2e';rr(b.x,b.y,b.w,b.h,12);x.fill();
+        x.fillStyle='#fff';x.font='15px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(shirtLabel()+': '+(sel?'ON':'OFF'),b.x+b.w/2,b.y+b.h/2+6,b.w-16);
+      }else if(k==='stick'||k==='ostick'||k==='obadge'||k==='ccbadge'){
+        const on=k==='stick'?stickOn===1:k==='ostick'?stickOn===2:k==='ccbadge'?badgeOn===2:badgeOn===1;x.fillStyle=on?'#3ecf6a':'#d9534f';rr(b.x,b.y,b.w,b.h,12);x.fill();
         x.fillStyle=on?'#000':'#fff';x.font='13px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText((k==='shirt'?'Shirt: ':k==='stick'?'Stick: ':k==='ostick'?'Manager: ':k==='ccbadge'?'CC badge: ':'Owner badge: ')+(on?'ON':'OFF'),b.x+b.w/2,b.y+b.h/2+5,b.w-10);
       }else{ // back
         x.fillStyle='#555';rr(b.x,b.y,b.w,b.h,12);x.fill();
@@ -2880,7 +2904,6 @@ btn(main,resume,()=>['Resume','#444']);
 const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat. Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
 back(cp);cp.appendChild(cosEl);
 {const sb2=btn(cp,()=>setStickShow(stickOn===1?0:1),()=>onoff(stickOn===1,'Show stick'));const sb3=btn(cp,()=>setStickShow(stickOn===2?0:2),()=>onoff(stickOn===2,'Manager stick'));const sb4=btn(cp,()=>setBadgeShow(badgeOn===1?0:1),()=>onoff(badgeOn===1,'Owner badge'));const sb5=btn(cp,()=>setBadgeShow(badgeOn===2?0:2),()=>onoff(badgeOn===2,'CC badge'));upds.push(()=>{sb2.style.display=(hasRole('mod',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none';sb3.style.display=(hasRole('owner',myRoles,myRole)||hasRole('manager',myRoles,myRole))?'':'none';sb4.style.display=hasRole('owner',myRoles,myRole)?'':'none';sb5.style.display=(hasRole('cc',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none'})} // 'Show stick' for mods + owners, 'Owner stick' and 'Owner badge' for owners only, 'CC badge' for content creators and owners (owners own every exclusive cosmetic)
-btn(cp,()=>{cos.shirt=cos.shirt?0:1;wearHat()},()=>onoff(cos.shirt===1,'Shirt'));
 back(np);np.appendChild(mpEl);
 {const sc=document.createElement('button');sc.className='pmb';sc.onclick=()=>{startCodePress();refresh()};upds.push(()=>{sc.textContent=startCodeLabel();sc.style.background=getStartCode()?'#b45309':'#444';sc.style.color='#fff'});
   const cs=np.querySelector('#codestat');if(cs)cs.after(sc);else np.appendChild(sc)} // start code button sits under the private code
