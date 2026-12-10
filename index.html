@@ -349,6 +349,11 @@ function makeGorilla(src=playerGltf,quiet=false){
     if(BONES.head.includes(name))rig.head=o;
   });
   group.updateMatrixWorld(true);
+  { // rest pose, in the model's own space: lets cosmetics (the shirt sleeves) be glued to a bone at exactly the spot they were made at
+    const gi=new THREE.Matrix4().copy(group.matrixWorld).invert();
+    rig.upRest=[0,1].map(k=>rig.upper[k]?gi.clone().multiply(rig.upper[k].matrixWorld):null);
+    rig.headRestY=rig.head?new THREE.Vector3().setFromMatrixPosition(gi.clone().multiply(rig.head.matrixWorld)).y:0;
+  }
   const missing=[];
   for(let k=0;k<2;k++){
     const label=k===0?'left':'right';
@@ -510,7 +515,8 @@ const dome=(r,m)=>new THREE.Mesh(new THREE.SphereGeometry(r,20,12,0,PI*2,0,PI/2)
 const at=(o,x,y,z)=>{o.position.set(x,y,z);return o};
 // Ski Mask + Ball Cap come from GLB files in the Cosmetics folder (optional: if one fails to load, that hat is just empty)
 const loadHat=f=>new GLTFLoader().loadAsync('Cosmetics/'+f).catch(e=>{console.warn(f+' failed to load',e);return null});
-const [skiGltf,capGltf]=await Promise.all([loadHat('SKIMASK.glb'),loadHat('ballcap.glb')]);
+const [skiGltf,capGltf,shirtGltf0]=await Promise.all([loadHat('SKIMASK.glb'),loadHat('ballcap.glb'),loadHat('MOMKESHIRT.glb')]);
+const shirtGltf=shirtGltf0||await new GLTFLoader().loadAsync('MOMKESHIRT.glb').catch(e=>{console.warn('MOMKESHIRT.glb failed to load',e);return null}); // looks in Cosmetics/ first, then next to index.html
 // m = hat colour; leave it out to keep the file's own colour
 const glbHat=(gltf,m)=>{const g=new THREE.Group();if(!gltf)return g;
   if(m)m.side=THREE.DoubleSide;
@@ -553,6 +559,39 @@ const hatDefs=[
 // One shared placement used for EVERY player (local + remote) so headphones look identical on all screens.
 const HEADPHONE_DEFAULT={x:-0.01,y:0.19,z:0.03};
 let headphoneOffset=HEADPHONE_DEFAULT;
+// ---------- Shirt cosmetic: MOMKESHIRT.glb (body + two sleeves) ----------
+// Made in Blender in Playermodel.glb's own coordinates, so it needs no offset. The body sits on the model (like the chest badge);
+// each sleeve is glued to its upper-arm bone at the exact spot it was made, so it swings from the shoulder with the arm.
+// If it ever looks off on a different skin, nudge SHIRT_ADJ (x/y/z in Playermodel units, s = scale).
+const SHIRT_REF_H=0.3764,SHIRT_ADJ={x:0,y:0,z:0,s:1};
+if(shirtGltf)shirtGltf.scene.traverse(o=>{if(o.isMesh){o.frustumCulled=false;[].concat(o.material).forEach(m=>{m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-1})}}); // pulled a hair toward the camera so it never z-fights the body underneath
+function setShirt(g,on){
+  on=on?1:0;
+  if(!shirtGltf||!g||!g.rig){if(g)g.shirtOn=0;return}
+  if(g.shirtOn===on&&(!on||g.shirtObjs))return;
+  if(g.shirtObjs){g.shirtObjs.forEach(o=>{if(o.parent)o.parent.remove(o)});g.shirtObjs=null;g.shirtSleeves=null}
+  g.shirtOn=on;
+  if(!on)return;
+  try{
+    const rig=g.rig,grp=g.group;
+    if(!rig.upRest||!rig.upRest[0]||!rig.upRest[1])return;
+    const k=Math.max(0.3,rig.headRestY)/SHIRT_REF_H; // same size yardstick as the chest badge (a different skin gets the shirt scaled to match)
+    const src=clone(shirtGltf.scene),root=new THREE.Group();
+    root.scale.setScalar(k*SHIRT_ADJ.s);root.position.set(SHIRT_ADJ.x*k,SHIRT_ADJ.y*k,SHIRT_ADJ.z*k);
+    root.add(src);grp.add(root);grp.updateMatrixWorld(true);
+    const gi=new THREE.Matrix4().copy(grp.matrixWorld).invert(),objs=[root],sleeves=[];
+    [...src.children].forEach(n=>{
+      const x=n.position.x;
+      if(Math.abs(x)<0.05)return; // the body stays on the model
+      const side=x>0?0:1; // index 0 = the gorilla's left (+X), index 1 = right (-X)
+      const local=gi.clone().multiply(n.matrixWorld);                // sleeve in the model's space
+      const L=rig.upRest[side].clone().invert().multiply(local);     // ...and relative to its upper-arm bone at rest
+      n.matrixAutoUpdate=false;n.matrix.copy(L);n.matrixWorldNeedsUpdate=true;
+      rig.upper[side].add(n);sleeves.push(n);
+    });
+    g.shirtObjs=objs.concat(sleeves);g.shirtSleeves=sleeves;
+  }catch(e){console.warn('shirt setup failed',e)}
+}
 function setHat(g,hi,ci){
   if(g.hatObj){g.rig.head.remove(g.hatObj);g.hatObj=null;g.spin=null}
   if(hatDefs[hi]&&hatDefs[hi][1]){
@@ -571,14 +610,14 @@ function furCol(g,i,v){if(v===FUR_ORIG)g.furMats[i].color.copy(g.origCols[i]);el
 function setFur(g,v){g.fur=v;if(v>=0&&!g.tg)g.furMats.forEach((m,i)=>furCol(g,i,v))}
 function rainbow(g,t){g.furMats.forEach(m=>m.color.setHSL((t*0.12)%1,0.85,0.55))}
 function furTick(t){const f=g=>{if(g.tg)redTick(g,t);else if(g.fur===-1)rainbow(g,t);const nm=g.stickObj&&g.stickObj.userData.nm;if(nm){const c=OWNER_FLASH[Math.floor(t*FLASH_RATE)%OWNER_FLASH.length];nm.forEach(m=>{m.color.setHex(c);if(m.emissive)m.emissive.setHex(c)})}};f(P.g);remotes.forEach(r=>f(r.g))}
-const cos={hat:0,col:0,fur:FUR_ORIG};let net=null;
+const cos={hat:0,col:0,fur:FUR_ORIG,shirt:1}; // shirt: 1 = wearing the MOMKESHIRT (on by default for now)let net=null;
 let wasBanned=false;let sb=null,myUid=null,myRole='player',myRoles=[],loadingOutfit=false,outfitT=0; // account state (Supabase), filled in by the account code further down
 const amBanned=()=>hasRole('banned',myRoles,myRole); // banned beats every other role, even if a mod/owner copy is left in the roles array
 let stickOn=0; // 0 = no stick, 1 = mod stick (dark brown), 2 = manager stick (flashing neon; owners and managers). Off by default, saved on this device; the role is still checked in the database.
 try{const v=+localStorage.getItem('monkeStick');if(v===1||v===2)stickOn=v}catch(e){}
 let badgeOn=0; // 0 = no badge, 1 = owner badge, 2 = CC badge (on the chest). Which one you may wear comes from your role in the database: cc -> CC badge only, owner -> both.
 try{const v=+localStorage.getItem('monkeBadge');if(v===1||v===2)badgeOn=v}catch(e){}
-try{const sv=JSON.parse(localStorage.getItem('monkeCos')||'{}');if(sv.hat>=0&&sv.hat<hatDefs.length)cos.hat=sv.hat|0;if(sv.col>=0&&sv.col<COLS.length)cos.col=sv.col|0;if(typeof sv.fur==='number')cos.fur=(sv.fur===0xffffff&&!sv.fv2)?FUR_ORIG:sv.fur;cos.fv2=1}catch(e){}
+try{const sv=JSON.parse(localStorage.getItem('monkeCos')||'{}');if(sv.hat>=0&&sv.hat<hatDefs.length)cos.hat=sv.hat|0;if(sv.col>=0&&sv.col<COLS.length)cos.col=sv.col|0;if(typeof sv.fur==='number')cos.fur=(sv.fur===0xffffff&&!sv.fv2)?FUR_ORIG:sv.fur;if(sv.shirt===0||sv.shirt===1)cos.shirt=sv.shirt;cos.fv2=1}catch(e){}
 const cosEl=document.createElement('div');cosEl.id='cos';
 cosEl.innerHTML='<b>Wardrobe</b><div id="hl"></div><div id="cl"></div><b>Fur color</b><div id="fl"></div><small>Check yourself in the mirror!<br>Click outside this box to play.</small>';
 $('help').appendChild(cosEl);['click','mousedown'].forEach(ev=>cosEl.addEventListener(ev,e=>e.stopPropagation()));
@@ -590,7 +629,7 @@ FURS.forEach(v=>{const d=document.createElement('span');d.className='sw';d.datas
 const fp=document.createElement('input');fp.type='color';fp.value='#ff8800';fp.title='Custom fur color';fp.style.cssText='width:30px;height:26px;border:0;padding:0;vertical-align:middle;background:none';
 fp.oninput=()=>{cos.fur=parseInt(fp.value.slice(1),16);wearHat()};$('fl').appendChild(fp);
 function wearHat(){
-  setHat(P.g,cos.hat,cos.col);setFur(P.g,cos.fur);netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn});
+  setHat(P.g,cos.hat,cos.col);setFur(P.g,cos.fur);setShirt(P.g,cos.shirt);netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt});
   [...$('hl').children].forEach((b,i)=>b.classList.toggle('on',i===cos.hat));
   [...$('cl').children].forEach((d,i)=>d.classList.toggle('on',i===cos.col));
   [...$('fl').children].forEach(d=>{if(d.dataset.v!==undefined)d.classList.toggle('on',+d.dataset.v===cos.fur)});
@@ -800,7 +839,7 @@ $('mpname').addEventListener('input',()=>{if(nameBad($('mpname').value)){$('mpna
   P.g.group.remove(P.tag);P.tag=mkTag(myName(),P.g);P.g.group.add(P.tag);
   try{localStorage.setItem('monkeName',myName())}catch(e){}netSend({t:'n',name:myName()});if(!nameFromDb)saveUsername()});
 const okI=(v,n)=>Number.isInteger(v)&&v>=0&&v<n;
-function addRemote(id,name,hat,col,fur,stick,badge){
+function addRemote(id,name,hat,col,fur,stick,badge,shirt){
   name=typeof name==='string'?name.slice(0,14):undefined;
   if(name&&nameBad(name))name='Monke'; // other players' names get the same filter
   let r=remotes.get(id);
@@ -808,6 +847,7 @@ function addRemote(id,name,hat,col,fur,stick,badge){
   if(name&&name!==r.name){if(r.tag)r.g.group.remove(r.tag);r.tag=mkTag(name,r.g);r.g.group.add(r.tag);r.name=name}
   if(hat!==undefined)setHat(r.g,okI(hat,hatDefs.length)?hat:0,okI(col,COLS.length)?col:0);
   if(typeof fur==='number'&&isFinite(fur))setFur(r.g,fur<0?-1:(fur&0xffffff));
+  if(shirt!==undefined)setShirt(r.g,shirt===1||shirt===true); // purely visual, so just trust the 0/1
   if(stick!==undefined&&!equipCols){r.stick=stick===2?2:(stick===1||stick===true?1:0);r.badge=badge===1||badge===2?badge:0;if(r.role)roleApply(r.g,r.role,r.stick,r.badge,r.roles)} // fallback while the server columns don't exist yet (role still checked in the database)
   else if(stick!==undefined&&r.uid&&((stick===2?2:(stick===1||stick===true?1:0))!==(r.stick|0)||(badge===1||badge===2?badge:0)!==(r.badge|0)))refreshRemote(id); // what a client CLAIMS only triggers a re-check; what is shown (role, stick, badge) comes from the database
   return r;
@@ -1010,10 +1050,10 @@ function onData(id0,d){
   if(d.t==='hi'&&typeof d.id==='string'&&d.id&&d.id!==id0)alias.set(id0,d.id);
   const id=key_(id0);const rr=remotes.get(id);if(rr)rr.last=performance.now();
   const fromHost=isHostKey(id0); // game state / lobby control only counts when it comes from the lobby host
-  if(d.t==='hi'){const hr=addRemote(id,d.name,d.hat,d.col,d.fur,d.stick,d.badge);hr.seq=Number.isFinite(d.seq)?d.seq:9999;setRemoteUid(id,d.uid);
+  if(d.t==='hi'){const hr=addRemote(id,d.name,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt);hr.seq=Number.isFinite(d.seq)?d.seq:9999;setRemoteUid(id,d.uid);
     if(fromHost&&!roomCode&&typeof d.lc==='string'&&/^[A-Z0-9]{4}$/.test(d.lc)&&d.lc!==pubCode){pubCode=d.lc;updCount();paintCode()}}
   else if(d.t==='q'){const r=remotes.get(id);if(r&&Number.isFinite(d.seq))r.seq=d.seq}
-  else if(d.t==='c')addRemote(id,undefined,d.hat,d.col,d.fur,d.stick,d.badge);
+  else if(d.t==='c')addRemote(id,undefined,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt);
   else if(d.t==='n')addRemote(id,d.name);
   else if(d.t==='chat')chatRecv(id,d.m);
   else if(d.t==='role'){if(remotes.has(id))setRemoteUid(id,d.uid)}
@@ -1043,7 +1083,7 @@ function wire(c){
   c.on('open',()=>{
     if(net&&net.host&&[...net.conns.values()].filter(x=>x.open&&x!==c).length+1>=MAX_PLAYERS){   // lobby full: turn the newcomer away
       c.rejected=true;if(net.conns.get(id)===c)net.conns.delete(id);c.send({t:'full'});setTimeout(()=>{try{c.close()}catch(e){}},500);return}
-    c.send({t:'hi',id:net.peer.id,lc:(net.host&&!roomCode)?pubCode:undefined,seq:net.seq,name:myName(),hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,uid:myUid});
+    c.send({t:'hi',id:net.peer.id,lc:(net.host&&!roomCode)?pubCode:undefined,seq:net.seq,name:myName(),hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,uid:myUid});
     if(net&&net.host)c.send({t:'peers',seq:net.n++,ids:[...net.conns.keys()].filter(k=>k!==id&&net.conns.get(k).open)});
     if(net&&net.host)c.send(gameState())});
   c.on('data',d=>{if(!c.rejected)onData(id,d)});
@@ -1316,7 +1356,7 @@ async function setStickShow(v){
   stickOn=v===2?2:(v?1:0);try{localStorage.setItem('monkeStick',String(stickOn))}catch(e){}
   roleApply(P.g,myRole,stickOn,badgeOn,myRoles);
   await saveEquip();roleApply(P.g,myRole,stickOn,badgeOn,myRoles); // the server decides what you may wear
-  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn}); // others re-read it from the database
+  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt}); // others re-read it from the database
 }
 function discordName(u){const m=(u&&u.user_metadata)||{};return (m.custom_claims&&m.custom_claims.global_name)||m.full_name||m.name||null} // Discord logins carry their name here; email logins have none, so the box falls back to the email
 async function setBadgeShow(v){
@@ -1324,7 +1364,7 @@ async function setBadgeShow(v){
   badgeOn=v===1||v===2?v:0;try{localStorage.setItem('monkeBadge',String(badgeOn))}catch(e){}
   roleApply(P.g,myRole,stickOn,badgeOn,myRoles);
   await saveEquip();roleApply(P.g,myRole,stickOn,badgeOn,myRoles);
-  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn});
+  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt});
 }
 let acctDbg=''; // small status shown after "Signed in" on PC: what the server says you may wear / whether saving worked
 function showDbg(m){acctDbg=m;const st=$('acctStat');if(st&&myUid)st.textContent='Signed in: '+acctLabel+(m?'  ['+m+']':'');console.log('[cosmetics]',m)}
@@ -2044,7 +2084,7 @@ try{mocap.map=localStorage.getItem('monkeMocapMap')==='1';mocap.players=localSto
 const mocapSay=m=>{mocap.msg=m};
 const mocapSecs=()=>mocap.times.length?mocap.times[mocap.times.length-1].toFixed(1):'0.0';
 // walk a gorilla's model but skip hats and the stick so bone/mesh order always matches a clean copy of Playermodel.glb
-function mocapWalk(o,fn,g=P.g){fn(o);for(const c of o.children){if(c===g.hatObj||c===g.stickObj)continue;mocapWalk(c,fn,g)}}
+function mocapWalk(o,fn,g=P.g){fn(o);for(const c of o.children){if(c===g.hatObj||c===g.stickObj||(g.shirtSleeves&&g.shirtSleeves.includes(c)))continue;mocapWalk(c,fn,g)}}
 function mocapBonesOf(g){const b=[];mocapWalk(g.model,o=>{if(o.isBone)b.push(o)},g);return b}
 function mocapStart(){
   if(!isOwner()){mocapSay('Mocap is owner only');return}
@@ -2162,7 +2202,9 @@ const MOCAP_BTNS=[{id:'mc_rec',x:40,y:84,w:432,h:56},{id:'mc_exp',x:40,y:148,w:4
 const NAMES_BASE=[{id:'nm_name',x:40,y:66,w:432,h:46},{id:'nm_code',x:40,y:118,w:432,h:46},{id:'nm_pub',x:40,y:170,w:432,h:46},{id:'nm_start',x:40,y:222,w:432,h:46}],NAMES_BACK={id:'back',x:40,y:488,w:432,h:44};
 const NAMES_IN=NAMES_BASE.concat([{id:'nm_email',x:40,y:342,w:432,h:40},{id:'nm_pass',x:40,y:388,w:432,h:40},{id:'nm_in',x:40,y:434,w:212,h:40},{id:'nm_up',x:260,y:434,w:212,h:40},{id:'nm_dc',x:40,y:480,w:432,h:40},{...NAMES_BACK,y:528}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
 const namesBtns=()=>myUid?NAMES_OUT:NAMES_IN;
-let menuPage='main';const menuBtns=()=>menuPage==='cos'?(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='names'?namesBtns():mainBtns();
+const _shirtBtnCache=new WeakMap();
+function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){const m=a.reduce((t,b)=>Math.max(t,b.y+b.h),0);r=a.concat([{id:'shirt',x:40,y:m+6,w:432,h:44}]);_shirtBtnCache.set(a,r)}return r} // Shirt toggle: its own row under whatever the cosmetics page already has
+let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='names'?namesBtns():mainBtns();
 let menuHover=-1,menuDrawKey='',menuOpen=false,mPrevReq=false,mArm=false;const mPrevTrig=[false,false];
 function rr(x,y,w,h,r){menuCx.beginPath();menuCx.moveTo(x+r,y);menuCx.arcTo(x+w,y,x+w,y+h,r);menuCx.arcTo(x+w,y+h,x,y+h,r);menuCx.arcTo(x,y+h,x,y,r);menuCx.arcTo(x,y,x+w,y,r);menuCx.closePath()}
 // little pictures of each hat for the cosmetics page (drawn once per hat+color by a tiny separate renderer)
@@ -2189,7 +2231,7 @@ function hatThumb(hi,ci){
   return c;
 }
 function drawMenu(){
-  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel();
+  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel();
   if(key===menuDrawKey)return;menuDrawKey=key;
   const x=menuCx;x.clearRect(0,0,MW,MH);
   x.fillStyle='rgba(0,0,0,.88)';rr(0,0,MW,MH,28);x.fill();
@@ -2213,9 +2255,9 @@ function drawMenu(){
           x.fillStyle=g}
         else x.fillStyle='#'+v.toString(16).padStart(6,'0');
         rr(b.x,b.y,b.w,b.h,8);x.fill();
-      }else if(k==='stick'||k==='ostick'||k==='obadge'||k==='ccbadge'){
-        const on=k==='stick'?stickOn===1:k==='ostick'?stickOn===2:k==='ccbadge'?badgeOn===2:badgeOn===1;x.fillStyle=on?'#3ecf6a':'#d9534f';rr(b.x,b.y,b.w,b.h,12);x.fill();
-        x.fillStyle=on?'#000':'#fff';x.font='13px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText((k==='stick'?'Stick: ':k==='ostick'?'Manager: ':k==='ccbadge'?'CC badge: ':'Owner badge: ')+(on?'ON':'OFF'),b.x+b.w/2,b.y+b.h/2+5,b.w-10);
+      }else if(k==='stick'||k==='ostick'||k==='obadge'||k==='ccbadge'||k==='shirt'){
+        const on=k==='shirt'?cos.shirt===1:k==='stick'?stickOn===1:k==='ostick'?stickOn===2:k==='ccbadge'?badgeOn===2:badgeOn===1;x.fillStyle=on?'#3ecf6a':'#d9534f';rr(b.x,b.y,b.w,b.h,12);x.fill();
+        x.fillStyle=on?'#000':'#fff';x.font='13px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText((k==='shirt'?'Shirt: ':k==='stick'?'Stick: ':k==='ostick'?'Manager: ':k==='ccbadge'?'CC badge: ':'Owner badge: ')+(on?'ON':'OFF'),b.x+b.w/2,b.y+b.h/2+5,b.w-10);
       }else{ // back
         x.fillStyle='#555';rr(b.x,b.y,b.w,b.h,12);x.fill();
         x.fillStyle='#fff';x.font='19px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText('< Back',b.x+b.w/2,b.y+b.h/2+6,b.w-16);
@@ -2307,6 +2349,7 @@ function menuClick(id){
   else if(id==='mode'){if(isHost())hostSetMode(game.mode==='tag'?'free':'tag')}
   else if(id==='cam'){camBring();setMenu(false)}
   else if(id==='cos'){menuPage='cos';menuHover=-1;menuDrawKey=''}
+  else if(id==='shirt'){cos.shirt=cos.shirt?0:1;wearHat()}
   else if(id==='stick')setStickShow(stickOn===1?0:1);
   else if(id==='ostick')setStickShow(stickOn===2?0:2);
   else if(id==='obadge')setBadgeShow(badgeOn===1?0:1);
@@ -2822,6 +2865,7 @@ btn(main,resume,()=>['Resume','#444']);
 const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat. Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
 back(cp);cp.appendChild(cosEl);
 {const sb2=btn(cp,()=>setStickShow(stickOn===1?0:1),()=>onoff(stickOn===1,'Show stick'));const sb3=btn(cp,()=>setStickShow(stickOn===2?0:2),()=>onoff(stickOn===2,'Manager stick'));const sb4=btn(cp,()=>setBadgeShow(badgeOn===1?0:1),()=>onoff(badgeOn===1,'Owner badge'));const sb5=btn(cp,()=>setBadgeShow(badgeOn===2?0:2),()=>onoff(badgeOn===2,'CC badge'));upds.push(()=>{sb2.style.display=(hasRole('mod',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none';sb3.style.display=(hasRole('owner',myRoles,myRole)||hasRole('manager',myRoles,myRole))?'':'none';sb4.style.display=hasRole('owner',myRoles,myRole)?'':'none';sb5.style.display=(hasRole('cc',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none'})} // 'Show stick' for mods + owners, 'Owner stick' and 'Owner badge' for owners only, 'CC badge' for content creators and owners (owners own every exclusive cosmetic)
+btn(cp,()=>{cos.shirt=cos.shirt?0:1;wearHat()},()=>onoff(cos.shirt===1,'Shirt'));
 back(np);np.appendChild(mpEl);
 {const sc=document.createElement('button');sc.className='pmb';sc.onclick=()=>{startCodePress();refresh()};upds.push(()=>{sc.textContent=startCodeLabel();sc.style.background=getStartCode()?'#b45309':'#444';sc.style.color='#fff'});
   const cs=np.querySelector('#codestat');if(cs)cs.after(sc);else np.appendChild(sc)} // start code button sits under the private code
