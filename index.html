@@ -3200,7 +3200,11 @@ function setSelfHead(hide){
 // Builds the mirror the first time it's needed (called from mirrorDistTick). Safe to call again: it only builds once.
 function ensureMirror(){
   if(selfMirror||!mirSpec)return selfMirror;
-  const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:512,textureHeight:384,color:0xdddddd,multisample:0});
+  // Mirror quality. Desktop/phone get a sharp, antialiased mirror; the Quest browser gets a lighter one (it renders the scene twice already).
+  // Tune MIR_W / MIR_MS if it's too heavy: MIR_W = texture width in pixels (height follows the 3:2.2 mirror shape), MIR_MS = MSAA samples (0 = off).
+  const MIR_QUEST=/OculusBrowser|Quest/i.test(navigator.userAgent);
+  const MIR_W=MIR_QUEST?1024:1600,MIR_H=Math.round(MIR_W*2.2/3),MIR_MS=MIR_QUEST?2:4;
+  const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:MIR_W,textureHeight:MIR_H,color:0xdddddd,multisample:MIR_MS});
   mir.position.set(mirSpec.x,mirSpec.y,mirSpec.z);mir.rotation.y=mirSpec.yaw;
   try{mir.getRenderTarget().stencilBuffer=true}catch(e){}
   const origMirror=mir.onBeforeRender;
