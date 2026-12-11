@@ -3224,10 +3224,9 @@ function setSelfHead(hide){
 // Builds the mirror the first time it's needed (called from mirrorDistTick). Safe to call again: it only builds once.
 function ensureMirror(){
   if(selfMirror||!mirSpec)return selfMirror;
-  // Mirror quality. Desktop/phone get a sharp, antialiased mirror; the Quest browser gets a lighter one (it renders the scene twice already).
-  // Tune MIR_W / MIR_MS if it's too heavy: MIR_W = texture width in pixels (height follows the 3:2.2 mirror shape), MIR_MS = MSAA samples (0 = off).
-  const MIR_QUEST=/OculusBrowser|Quest/i.test(navigator.userAgent);
-  const MIR_W=MIR_QUEST?1024:1600,MIR_H=Math.round(MIR_W*2.2/3),MIR_MS=MIR_QUEST?2:4;
+  // Mirror quality (same on every platform, Quest included). Tune MIR_W / MIR_MS if the headset can't hold frame rate:
+  // MIR_W = texture width in pixels (height follows the 3:2.2 mirror shape), MIR_MS = MSAA samples (0 = off). Try 1280 first, then MIR_MS=2.
+  const MIR_W=1600,MIR_H=Math.round(MIR_W*2.2/3),MIR_MS=4;
   const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:MIR_W,textureHeight:MIR_H,color:0xdddddd,multisample:MIR_MS});
   mir.position.set(mirSpec.x,mirSpec.y,mirSpec.z);mir.rotation.y=mirSpec.yaw;
   try{mir.getRenderTarget().stencilBuffer=true}catch(e){}
@@ -3235,7 +3234,7 @@ function ensureMirror(){
   mir.onBeforeRender=function(...a){ // the mirror draws its own pass inside renderer.render: show the head for that pass, then hide it again
     if(a[0]!==renderer)return;                 // only the main view draws the mirror
     if(mirDone===gFrame)return;                // VR: second eye reuses the first eye's pass
-    if((gFrame&1)&&mirDone>=0)return;          // every other frame is enough for a mirror
+    // redraws every frame (no skipping) so the reflection never lags behind you; the distance cutoff in mirrorDistTick is what keeps it cheap
     mirDone=gFrame;
     const was=selfHeadHidden;
     if(was)setSelfHead(false);
