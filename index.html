@@ -59,7 +59,7 @@ body.banned #pcmenu{display:none !important} /* banned accounts get no menu */
 </style></head><body class="loading">
 <div id="hud"><div id="state"></div><div id="sub"></div></div>
 <div id="help"><div id="vibewarn">&#9888; Warning this game is vibecoded!!!</div><div id="msg">Loading assets...</div><div id="play">Click to play<br><small>M = menu</small></div></div>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.3/build/index.module.js"}}</script>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <!-- Quest-optimized camera model (gorilla_cam_quest.glb), embedded so no extra file is needed -->
@@ -99,7 +99,7 @@ const SIZE=1; // (size changer removed)
 // BODY_LIFT moves the collision sphere up relative to the model so the body rests just above the ground (the head/camera stay where they were relative to the model).
 const BODY_LIFT=0.4;
 const FUR_MATCH=/GorillaTagColor/i; // fur material in the new Playermodel.glb (if no material matches, the biggest mesh is tinted)
-const renderer=new THREE.WebGLRenderer({antialias:true});
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
 document.body.prepend(renderer.domElement);
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x9fd3f5);scene.fog=new THREE.Fog(0x9fd3f5,70,230);
@@ -284,6 +284,15 @@ mapGltf.scene.traverse(o=>{
   }
 });
 const groundRaycaster=new THREE.Raycaster();
+// BVH: the ground raycasts (hgt) used to test every triangle of the map, several times per frame on PC. With a BVH they give the exact same
+// answers ~50x faster. If the library can't load (CDN down) everything silently falls back to the old slow raycast.
+try{
+  const bvh=await import('three-mesh-bvh');
+  let built=0;
+  mapCollisionMeshes.forEach(o=>{if(o.isSkinnedMesh)return;try{o.geometry.computeBoundsTree=bvh.computeBoundsTree;o.geometry.computeBoundsTree();o.raycast=bvh.acceleratedRaycast;built++}catch(e){console.warn('BVH skipped for a map mesh',e)}});
+  groundRaycaster.firstHitOnly=true; // hgt only ever uses the nearest hit
+  console.log('map BVH ready for',built,'meshes');
+}catch(e){console.warn('three-mesh-bvh failed to load - using the plain (slower) raycast',e)}
 const groundRayOrigin=V();
 const groundRayDirection=V(0,-1,0);
 function hgt(x,z,topY=10000){
@@ -924,12 +933,14 @@ function mkTag(txt,g){
   return m;
 }
 const _tvC=V(),_tvW=V();
-function updateTagVis(){ // runs every frame: a remote name is visible unless the map blocks the line from your eye to their chest
-  cam.getWorldPosition(_tvC);
+let _tvFrame=0;
+function updateTagVis(){ // a remote name is visible unless the map blocks the line from your eye to their chest (checked every 3rd frame, the stencil setup every 12th: neither needs to run every frame)
+  const f=_tvFrame++;
+  if(f%3===0){cam.getWorldPosition(_tvC);
   remotes.forEach(r=>{if(!r.tag)return;r.tag.getWorldPosition(_tvW);
     const dx=_tvC.x-_tvW.x,dy=_tvC.y-_tvW.y,dz=_tvC.z-_tvW.z,l=Math.hypot(dx,dy,dz)||1,k=0.12/l; // stop 12 cm short of the chest so the body's own surface never counts
-    r.tag.visible=!MapCol.blocked(_tvC.x,_tvC.y,_tvC.z,_tvW.x+dx*k,_tvW.y+dy*k,_tvW.z+dz*k)});
-  iconStencilPlayers(P.g);remotes.forEach(r=>iconStencilPlayers(r.g));
+    r.tag.visible=!MapCol.blocked(_tvC.x,_tvC.y,_tvC.z,_tvW.x+dx*k,_tvW.y+dy*k,_tvW.z+dz*k)})}
+  if(f%12===0){iconStencilPlayers(P.g);remotes.forEach(r=>iconStencilPlayers(r.g))}
 }
 /* Icons above the head (speech bubbles, speaker icon): hidden by walls/map, but drawn OVER players and their cosmetics.
    How: each icon has an invisible twin drawn in the opaque pass right after the map (renderOrder 1). It depth-tests against the map
@@ -1304,11 +1315,12 @@ setInterval(()=>{
   if([...net.conns.values()].some(c=>c.open)){lonely=0;return}
   if(++lonely>=4){lonely=0;resetNet();setStat('Reconnecting...');retryJoin(500+Math.random()*1500)}
 },3000);
+const _rq1=new THREE.Quaternion(),_rq2=new THREE.Quaternion();
 function stepRemotes(dt){
   const k=Math.min(1,12*dt);
   remotes.forEach(r=>{const d=r.tp;if(!d)return;
     r.pos.lerp(_tv.set(d.p[0],d.p[1],d.p[2]),k);r.ry+=Math.atan2(Math.sin(d.r-r.ry),Math.cos(d.r-r.ry))*k;
-    r.g.group.position.copy(r.pos);r.g.group.scale.setScalar(d.s||1);r.g.group.rotation.y=r.ry;if(r.headBaseQ)r.g.rig.head.quaternion.copy(r.headBaseQ).multiply(new THREE.Quaternion().setFromAxisAngle(_X,-(d.hp||0))).multiply(new THREE.Quaternion().setFromAxisAngle(_Z,-(d.hr||0)));r.g.group.updateMatrixWorld(true);
+    r.g.group.position.copy(r.pos);r.g.group.scale.setScalar(d.s||1);r.g.group.rotation.y=r.ry;if(r.headBaseQ)r.g.rig.head.quaternion.copy(r.headBaseQ).multiply(_rq1.setFromAxisAngle(_X,-(d.hp||0))).multiply(_rq2.setFromAxisAngle(_Z,-(d.hr||0)));r.g.group.updateMatrixWorld(true);
     const yaw=r.ry-PI;_fw.set(-Math.sin(yaw),0,-Math.cos(yaw));_rt.set(Math.cos(yaw),0,-Math.sin(yaw));
     for(let i=0;i<2;i++){r.h[i].lerp(_tv.set(d.h[i*3],d.h[i*3+1],d.h[i*3+2]),k);
       _pole.set(0,-.6,0).addScaledVector(_rt,i?.6:-.6).addScaledVector(_fw,-.5);ik(r.g,i,r.h[i],_pole)}
@@ -2810,7 +2822,7 @@ let camTick=()=>{},camBring=()=>{};
 const HX=.345,CS=VS; // HX = handle distance from the centre (D-loops of the camera model)
 const cst={mode:0,orientation:0,firstPerson:false,fov:70,rec:false};
 const A=V(),B=V(),X=V(),Y=V(),Z=V(),U1=V(),U2=V(),TS=V(),Q=new THREE.Quaternion(),MM=new THREE.Matrix4();
-const r2=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});r2.setSize(960,540,false);
+const r2=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true,powerPreference:'high-performance'});r2.setSize(960,540,false);
 
 function setCameraOrientation(){
   // Keep the output canvas at 16:9 in both modes. Portrait mode is rendered
@@ -3159,7 +3171,7 @@ camTick=function(dt){
   ui();
   // camera screen at ~24fps, only when it's nearby or recording
   camAcc+=dt;
-  if(camAcc>=1/24&&performance.now()>camSkipUntil&&(cst.rec||cm.position.distanceTo(hp)<8)){camAcc=0;renderCam()}
+  if(camAcc>=(cst.rec?1/24:1/12)&&performance.now()>camSkipUntil&&(cst.rec||cm.position.distanceTo(hp)<8)){camAcc=0;renderCam()}
 };
 }
 
@@ -3170,14 +3182,18 @@ camTick=function(dt){
 // First-person camera sits at your head bone (it used to sit ~0.3 in FRONT of the head). EYE_OFF nudges it from the bone: x right/left, y up, z forward (body space). Tune these.
 const EYE_OFF=V(0,0.17,0.14),_eyeP=V(),_eyeV=V();
 let selfHeadHidden=false;const _selfHS=V();
+let _shSkels=null,_shAge=0; // the player's skeletons, re-scanned every ~30 calls so new hats / shirts get picked up (a traversal + Set every call was wasteful)
+function selfSkeletons(){
+  if(!_shSkels||++_shAge>=30){_shAge=0;const seen=new Set();_shSkels=[];
+    P.g.group.traverse(o=>{if(o.isSkinnedMesh&&o.skeleton&&!seen.has(o.skeleton)){seen.add(o.skeleton);_shSkels.push(o.skeleton)}})}
+  return _shSkels}
 function setSelfHead(hide){
   if(hide===selfHeadHidden)return;
   selfHeadHidden=hide;
   const h=P.g.rig.head;
   if(hide){_selfHS.copy(h.scale);h.scale.multiplyScalar(0.0001)}else h.scale.copy(_selfHS);
   h.updateMatrixWorld(true);
-  const seen=new Set();
-  P.g.group.traverse(o=>{if(o.isSkinnedMesh&&o.skeleton&&!seen.has(o.skeleton)){seen.add(o.skeleton);o.skeleton.update()}});
+  const sk=selfSkeletons();for(let i=0;i<sk.length;i++)sk[i].update();
 }
 if(selfMirror){ // the mirror draws its own pass inside renderer.render: show the head for that pass, then hide it again
   const origMirror=selfMirror.onBeforeRender;
@@ -3197,8 +3213,20 @@ errBox.onclick=()=>{errBox.style.display='none'};document.body.appendChild(errBo
 const _errSeen=new Set();
 function reportErr(where,e){console.error(where,e);const k=where+String(e&&e.message);if(_errSeen.has(k))return;_errSeen.add(k);errBox.textContent='Error in '+where+':\n'+(e&&e.stack?e.stack.split('\n').slice(0,4).join('\n'):e)+'\n(click to hide)';errBox.style.display='block'}
 const clock=new THREE.Clock();let t=0;
+// Adaptive resolution (flat screen only, never in the headset): if the game can't hold ~40 fps the render resolution steps down (0.25 at a time, never below 1x).
+// It only ever goes down, so it can't flip-flop. Set ADAPT_RES=false to turn it off.
+const ADAPT_RES=true,PR_MIN=Math.min(1,Math.min(devicePixelRatio,2));
+let prCur=Math.min(devicePixelRatio,2),prT=0,prN=0,prLast=performance.now(),prHold=prLast+8000;
+function adaptRes(){
+  const now=performance.now(),d=now-prLast;prLast=now;
+  if(!ADAPT_RES||renderer.xr.isPresenting||document.hidden||d>250){prT=0;prN=0;return} // ignore headset mode, background tabs and one-off hitches
+  prT+=d;prN++;
+  if(prT<2000||now<prHold)return;
+  const fps=1000*prN/prT;prT=0;prN=0;
+  if(fps<40&&prCur>PR_MIN){prCur=Math.max(PR_MIN,prCur-0.25);renderer.setPixelRatio(prCur);renderer.setSize(innerWidth,innerHeight);prHold=now+4000}
+}
 renderer.setAnimationLoop(()=>{
-  blinkTick();const dt=Math.max(1e-4,Math.min(clock.getDelta(),1/30));t+=dt; // never 0 (the first frame) so nothing divides by zero
+  adaptRes();blinkTick();const dt=Math.max(1e-4,Math.min(clock.getDelta(),1/30));t+=dt; // never 0 (the first frame) so nothing divides by zero
   try{if(renderer.xr.isPresenting)stepVR(dt);else stepPlayer(dt)}catch(e){reportErr('movement',e)}
   try{if(P.g.spin)P.g.spin.rotation.y+=dt*25;
   voidTick();afkTick();furTick(t);stepRemotes(dt);mocapTick();chatTick(dt);netTick(dt);gameTick(dt);voiceTick();vrMenuTick(dt);camTick(dt);stumpTick(dt);kbTick(dt);lbTick(dt)}catch(e){reportErr('update',e)}
