@@ -448,6 +448,70 @@ const stumpSolids=[];
       inN=hn;inG=hg;
     };
   }
+  // --- string lights: warm bulbs hung in drooping loops along the inner wall. Decoration only (no collider, no real lights, so it's cheap on Quest) ---
+  {
+    const LIGHT_Y=3.3;        // height of the string above the floor (metres). Raise / lower the whole garland with this
+    const LIGHT_DROOP=0.35;   // how far each loop sags between its two hang points
+    const LOOP_DEG=18;        // angle covered by one loop. Smaller = more, tighter loops
+    const BULB_GAP=0.42;      // distance between bulbs along the string
+    const ARC=[[150,205],[335,390]]; // [from,to] degrees where lights go. Skips the doorway (90) and the back wall (270) where the signs and green screen hang
+    const cols=[0xffd27a,0xff7a7a,0x7affb0,0x7ab8ff,0xffa8f0]; // warm white, red, green, blue, pink
+    const bulbGeo=new THREE.SphereGeometry(0.055,8,6);
+    const bulbMats=cols.map(c=>new THREE.MeshBasicMaterial({color:c,fog:false}));
+    const wire=new THREE.LineBasicMaterial({color:0x1a1208});
+    const garland=new THREE.Group();scene.add(garland);
+    const pts=[],bulbs=[];
+    const anchor=deg=>{const a=deg*Math.PI/180,r=wallR(deg)-0.12; return new THREE.Vector3(C.x+Math.cos(a)*r,FY+LIGHT_Y,C.z+Math.sin(a)*r)};
+    ARC.forEach(([d0,d1])=>{
+      for(let d=d0;d+LOOP_DEG<=d1+0.001;d+=LOOP_DEG){
+        const A=anchor(d),B=anchor(d+LOOP_DEG),N=14,loop=[];
+        for(let i=0;i<=N;i++){const t=i/N,v=A.clone().lerp(B,t);v.y-=Math.sin(t*Math.PI)*LIGHT_DROOP;loop.push(v)}
+        for(let i=0;i<N;i++){pts.push(loop[i],loop[i+1])}
+        // bulbs spaced evenly along this loop
+        let len=0;for(let i=0;i<N;i++)len+=loop[i].distanceTo(loop[i+1]);
+        const nb=Math.max(2,Math.round(len/BULB_GAP));
+        for(let k=1;k<nb;k++){const f=k/nb*N,i=Math.min(N-1,Math.floor(f)),v=loop[i].clone().lerp(loop[i+1],f-i);v.y-=0.04;bulbs.push(v)}
+      }
+    });
+    garland.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),wire));
+    // one InstancedMesh per colour = a handful of draw calls for every bulb
+    cols.forEach((c,ci)=>{
+      const mine=bulbs.filter((_,i)=>i%cols.length===ci);if(!mine.length)return;
+      const im=new THREE.InstancedMesh(bulbGeo,bulbMats[ci],mine.length),m4=new THREE.Matrix4();
+      mine.forEach((v,i)=>{m4.makeTranslation(v.x,v.y,v.z);im.setMatrixAt(i,m4)});
+      im.instanceMatrix.needsUpdate=true;garland.add(im);
+    });
+  }
+  // --- cozy decor: centre rug + lanterns with a warm glow on the floor. DECORATION ONLY: nothing here is added to `solids` and there are no real lights, so it costs almost nothing on Quest ---
+  {
+    const RUG_R=1.3;          // rug radius in metres (kept small so it stays clear of the anchor desk platform)
+    const RUG_Y=FY+0.02;      // just above the floor so it can't z-fight; raise slightly if the floor swallows it
+    const LANTERN_DEG=[160,190,350,20]; // where the lanterns sit around the wall (skips the doorway, mirror, rules board and green screen)
+    // rug: concentric woven-looking rings painted on a canvas
+    const rc=document.createElement('canvas');rc.width=rc.height=512;const rx=rc.getContext('2d');
+    const rings=['#7a2e22','#e8c98a','#a8452c','#f0dcae','#5c2a1e','#d9a45b','#7a2e22'];
+    for(let i=0;i<rings.length;i++){rx.fillStyle=rings[i];rx.beginPath();rx.arc(256,256,256-i*(240/rings.length),0,Math.PI*2);rx.fill()}
+    rx.strokeStyle='rgba(0,0,0,0.25)';rx.lineWidth=4;rx.beginPath();rx.arc(256,256,252,0,Math.PI*2);rx.stroke();
+    const rugTex=new THREE.CanvasTexture(rc);rugTex.colorSpace=THREE.SRGBColorSpace;rugTex.anisotropy=4;
+    const rug=new THREE.Mesh(new THREE.CircleGeometry(RUG_R,48),new THREE.MeshStandardMaterial({map:rugTex,roughness:1,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));
+    rug.rotation.x=-Math.PI/2;rug.position.set(C.x,RUG_Y,C.z);scene.add(rug);
+    // soft radial glow texture, used flat on the floor under each lantern
+    const gc=document.createElement('canvas');gc.width=gc.height=128;const gx=gc.getContext('2d');
+    const gr=gx.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'rgba(255,190,100,0.85)');gr.addColorStop(0.45,'rgba(255,150,60,0.30)');gr.addColorStop(1,'rgba(255,140,50,0)');
+    gx.fillStyle=gr;gx.fillRect(0,0,128,128);
+    const glowTex=new THREE.CanvasTexture(gc);glowTex.colorSpace=THREE.SRGBColorSpace;
+    const glowMat=new THREE.MeshBasicMaterial({map:glowTex,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,fog:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3});
+    const lanBase=new THREE.MeshStandardMaterial({color:0x2a1c10,roughness:0.7}),lanGlow=new THREE.MeshBasicMaterial({color:0xffc46b,fog:false});
+    const baseGeo=new THREE.CylinderGeometry(0.13,0.15,0.05,10),bodyGeo=new THREE.CylinderGeometry(0.11,0.11,0.26,10),capGeo=new THREE.CylinderGeometry(0.04,0.13,0.06,10),glowGeo=new THREE.PlaneGeometry(2.4,2.4);
+    LANTERN_DEG.forEach(deg=>{
+      const a=deg*Math.PI/180,r=wallR(deg)-0.55,x=C.x+Math.cos(a)*r,z=C.z+Math.sin(a)*r;
+      const g=new THREE.Group();g.position.set(x,FY,z);scene.add(g);
+      const b=new THREE.Mesh(baseGeo,lanBase);b.position.y=0.025;g.add(b);
+      const body=new THREE.Mesh(bodyGeo,lanGlow);body.position.y=0.18;g.add(body);
+      const cap=new THREE.Mesh(capGeo,lanBase);cap.position.y=0.345;g.add(cap);
+      const pool=new THREE.Mesh(glowGeo,glowMat);pool.rotation.x=-Math.PI/2;pool.position.set(x,FY+0.03,z);scene.add(pool);
+    });
+  }
   // --- solid: bodies and hands collide with the mirror frame, info board frame, table top and legs ---
   {
     const arr=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
