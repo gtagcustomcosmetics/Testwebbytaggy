@@ -482,19 +482,9 @@ const stumpSolids=[];
       im.instanceMatrix.needsUpdate=true;garland.add(im);
     });
   }
-  // --- cozy decor: centre rug + lanterns with a warm glow on the floor. DECORATION ONLY: nothing here is added to `solids` and there are no real lights, so it costs almost nothing on Quest ---
+  // --- cozy decor: lanterns with a warm glow on the floor. DECORATION ONLY: nothing here is added to `solids` and there are no real lights, so it costs almost nothing on Quest ---
   {
-    const RUG_R=1.3;          // rug radius in metres (kept small so it stays clear of the anchor desk platform)
-    const RUG_Y=FY+0.02;      // just above the floor so it can't z-fight; raise slightly if the floor swallows it
     const LANTERN_DEG=[160,190,350,20]; // where the lanterns sit around the wall (skips the doorway, mirror, rules board and green screen)
-    // rug: concentric woven-looking rings painted on a canvas
-    const rc=document.createElement('canvas');rc.width=rc.height=512;const rx=rc.getContext('2d');
-    const rings=['#7a2e22','#e8c98a','#a8452c','#f0dcae','#5c2a1e','#d9a45b','#7a2e22'];
-    for(let i=0;i<rings.length;i++){rx.fillStyle=rings[i];rx.beginPath();rx.arc(256,256,256-i*(240/rings.length),0,Math.PI*2);rx.fill()}
-    rx.strokeStyle='rgba(0,0,0,0.25)';rx.lineWidth=4;rx.beginPath();rx.arc(256,256,252,0,Math.PI*2);rx.stroke();
-    const rugTex=new THREE.CanvasTexture(rc);rugTex.colorSpace=THREE.SRGBColorSpace;rugTex.anisotropy=4;
-    const rug=new THREE.Mesh(new THREE.CircleGeometry(RUG_R,48),new THREE.MeshStandardMaterial({map:rugTex,roughness:1,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));
-    rug.rotation.x=-Math.PI/2;rug.position.set(C.x,RUG_Y,C.z);scene.add(rug);
     // soft radial glow texture, used flat on the floor under each lantern
     const gc=document.createElement('canvas');gc.width=gc.height=128;const gx=gc.getContext('2d');
     const gr=gx.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'rgba(255,190,100,0.85)');gr.addColorStop(0.45,'rgba(255,150,60,0.30)');gr.addColorStop(1,'rgba(255,140,50,0)');
