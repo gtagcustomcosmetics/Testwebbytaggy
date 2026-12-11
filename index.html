@@ -1256,10 +1256,10 @@ function spkTickG(g,talking,vis,dt){
   spkSet(g,k,df,vis);
 }
 function chatTick(dt){
-  chatTickG(P.g,dt,!!P.third); // your own bubbles: seen in third person and in the mirror (not in first person, they'd block your view)
+  chatTickG(P.g,dt,false); // your own chat bubbles are never shown to you (not first person, third person, mirror or camera shots): other players still see them
   remotes.forEach((r,id)=>chatTickG(r.g,dt,!mutedIds.has(id)));
   (renderer.xr.isPresenting?renderer.xr.getCamera():cam).getWorldPosition(_chC);
-  spkTickG(P.g,myTalking,!!P.third,dt); // your own icon: third person, mirror, camera shots (not first person, it would block your view)
+  spkTickG(P.g,myTalking,false,dt); // your own mic icon is never shown to you either: other players still see it
   remotes.forEach((r,id)=>{const v=voiceCalls.get(id);spkTickG(r.g,!!(v&&v.talking)&&!mutedIds.has(id),!mutedIds.has(id),dt)});
 }
 let chatCamRef=null,gFrame=0; // chatCamRef = the in-game camera (set when the camera rig loads); gFrame = frame counter for the mirror throttle
@@ -1271,12 +1271,12 @@ function chatPass(on,showOwn){ // camera captures: size/fade the bubbles from th
     spkSet(g,k,df,vis);if(!g.chat||!g.chat.length)return;
     chatLayout(g,k);
     g.chat.forEach(b=>{b.sp.scale.set(b.sw*k,b.h*k,1);b.sp.position.y=on?b.ty:b.y;icOp(b.sp,Math.max(0,b.a)*df);b.sp.visible=vis&&df>0&&b.a>0})};
-  go(P.g,on?showOwn:!!P.third);remotes.forEach((r,id)=>go(r.g,!mutedIds.has(id)));
+  go(P.g,false);remotes.forEach((r,id)=>go(r.g,!mutedIds.has(id)));
 }
 function chatFlip(f){ // mirror pass: flip the text so it reads the right way, and show your own bubbles in the mirror
-  const fs=(g,own)=>{if(!g.spk)return;const m=g.spk.material.map;m.repeat.x=f?-1:1;m.offset.x=f?1:0;if(own)g.spk.visible=(f||!!P.third)&&g.spkA>0.01};
+  const fs=(g,own)=>{if(!g.spk)return;const m=g.spk.material.map;m.repeat.x=f?-1:1;m.offset.x=f?1:0;if(own)g.spk.visible=false};
   fs(P.g,true);remotes.forEach(r=>fs(r.g,false));
-  const fl=(g,own)=>{if(!g.chat)return;g.chat.forEach(b=>{const m=b.sp.material.map;m.repeat.x=f?-1:1;m.offset.x=f?1:0;if(own)b.sp.visible=f||!!P.third})};
+  const fl=(g,own)=>{if(!g.chat)return;g.chat.forEach(b=>{const m=b.sp.material.map;m.repeat.x=f?-1:1;m.offset.x=f?1:0;if(own)b.sp.visible=false})};
   fl(P.g,true);remotes.forEach(r=>fl(r.g,false));
 }
 // little chat log in the corner on PC (so you can read messages, including your own, without looking at bubbles)
@@ -3363,16 +3363,16 @@ function ensureMirror(){
   if(selfMirror||!mirSpec)return selfMirror;
   // Mirror quality (same on every platform, Quest included). Tune MIR_W / MIR_MS if the headset can't hold frame rate:
   // MIR_W = texture width in pixels (height follows the 3:2.2 mirror shape), MIR_MS = MSAA samples (0 = off). Try 1280 first, then MIR_MS=2.
-  const MIR_W=1600,MIR_H=Math.round(MIR_W*2.2/3),MIR_MS=4;
+  // PC: 1600 wide + 4x MSAA. In the headset the mirror is drawn once per eye, so it is built at the original 1024 x 768 with no MSAA (what it always ran at on Quest).
+  const inVR=renderer.xr.isPresenting,MIR_W=inVR?1024:1600,MIR_H=inVR?768:Math.round(MIR_W*2.2/3),MIR_MS=inVR?0:4;
   const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:MIR_W,textureHeight:MIR_H,color:0xdddddd,multisample:MIR_MS});
   mir.position.set(mirSpec.x,mirSpec.y,mirSpec.z);mir.rotation.y=mirSpec.yaw;
   try{mir.getRenderTarget().stencilBuffer=true}catch(e){}
   const origMirror=mir.onBeforeRender;
   mir.onBeforeRender=function(...a){ // the mirror draws its own pass inside renderer.render: show the head for that pass, then hide it again
     if(a[0]!==renderer)return;                 // only the main view draws the mirror
-    if(mirDone===gFrame)return;                // VR: second eye reuses the first eye's pass
-    // redraws every frame (no skipping) so the reflection never lags behind you; the distance cutoff in mirrorDistTick is what keeps it cheap
-    mirDone=gFrame;
+    // like the original mirror: every eye (and every frame) draws its OWN reflection from its own camera, so in the headset the reflection stays steady when you turn or look back.
+    // (An earlier version reused the first eye's picture for the second eye, which made the reflection swing around with your head.) The distance cutoff in mirrorDistTick is what keeps it cheap.
     const was=selfHeadHidden;
     if(was)setSelfHead(false);
     setTagFlip(true);
