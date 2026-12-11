@@ -1654,18 +1654,41 @@ const TALK_THR=0.015,TALK_HOLD=0.35; // RMS level that counts as speech, and how
 let myAn=null,myTalkUntil=0,myTalking=false;
 function mkAnalyser(src){const an=audioCtx.createAnalyser();an.fftSize=512;an.smoothingTimeConstant=0;src.connect(an);return{an,buf:new Float32Array(an.fftSize)}}
 function anLevel(a){a.an.getFloatTimeDomainData(a.buf);let s=0;for(let i=0;i<a.buf.length;i++)s+=a.buf[i]*a.buf[i];return Math.sqrt(s/a.buf.length)}
+let micPending=null,gestureRetries=0,lastGestureRetry=0;
+const micLive=()=>!!(micStream&&micStream.getAudioTracks().some(tr=>tr.readyState==='live'));
 function getMic(){
-  if(micStream)return Promise.resolve(micStream);
+  if(micLive())return Promise.resolve(micStream);
+  if(micPending)return micPending; // one request at a time, so it can't stack permission prompts
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return Promise.reject(new Error('no mic'));
-  return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false})
-    .then(s=>{micStream=s;s.getAudioTracks().forEach(tr=>tr.enabled=micOn);const ms=audioCtx.createMediaStreamSource(s);ms.connect(outGain);myAn=mkAnalyser(ms);return s});
+  micPending=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false})
+    .then(s=>{
+      let ms;
+      try{ms=audioCtx.createMediaStreamSource(s);ms.connect(outGain)} // feeds BOTH other players and the camera recording (outGain -> outDest + recDest)
+      catch(e){s.getTracks().forEach(tr=>tr.stop());throw e} // if hooking it up fails, drop the stream so it can be retried (before: it was kept and never connected = silent forever)
+      micStream=s;
+      s.getAudioTracks().forEach(tr=>{tr.enabled=micOn;tr.addEventListener('ended',()=>{if(micStream===s){micStream=null;micOK=false;paintVoice();setTimeout(retryMic,500)}})}); // headset unplugged / device switched: grab the new one
+      try{myAn=mkAnalyser(ms)}catch(e){}
+      return s;
+    })
+    .finally(()=>{micPending=null});
+  return micPending;
 }
+function retryMic(){
+  if(!micOn||micPending||micLive())return;
+  getMic().then(()=>{micOK=true;paintVoice()}).catch(()=>{micOK=false;paintVoice()});
+}
+// Mic didn't start (prompt hidden behind the title screen, blocked before a click, headset plugged in later): try again on the first few clicks/keys and when a device is plugged in
+['pointerdown','keydown','touchstart'].forEach(ev=>addEventListener(ev,()=>{
+  if(!micOn||micOK===true||gestureRetries>=3||performance.now()-lastGestureRetry<15000)return;
+  gestureRetries++;lastGestureRetry=performance.now();retryMic();
+},true));
+try{navigator.mediaDevices.addEventListener('devicechange',()=>{if(micOn&&micOK!==true)retryMic()})}catch(e){}
 // Mic = whether others can hear YOU. Hear others = whether YOU hear them. Independent, and remembered.
 function saveAudio(){try{localStorage.setItem('monkeAudio',JSON.stringify({mic:micOn,hear:hearOn,sfx:sfxOn}))}catch(e){}}
 function applyVoice(){
   outGain.gain.value=micOn?1:0;inMaster.gain.value=hearOn?1:0;
   if(micStream)micStream.getAudioTracks().forEach(tr=>tr.enabled=micOn);
-  if(micOn&&!micStream)getMic().then(()=>{micOK=true;paintVoice()}).catch(()=>{micOK=false;paintVoice()});
+  if(micOn)retryMic();
   paintVoice();
 }
 function setMic(on){micOn=on;applyVoice();saveAudio()}
@@ -3115,6 +3138,7 @@ function toggleRec(){
     const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
     if(!mime)return;
     chunks=[];if(audioCtx.state!=='running')audioCtx.resume().catch(()=>{});
+    retryMic(); // if the mic isn't live yet, try now; once it connects it flows into the recording on its own
     const rs=new MediaStream([...cv2.captureStream(30).getVideoTracks(),...recDest.stream.getAudioTracks()]);
     mr=new MediaRecorder(rs,{mimeType:mime,videoBitsPerSecond:5e6,audioBitsPerSecond:128000});
     mr.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
