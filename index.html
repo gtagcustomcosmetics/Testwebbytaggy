@@ -50,6 +50,8 @@ body.banned #pcmenu{display:none !important} /* banned accounts get no menu */
 #chatbox{display:none;position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:60;width:min(620px,92vw);gap:8px;align-items:center;background:rgba(0,0,0,.85);border:3px solid #f59e0b;border-radius:14px;padding:10px 12px}
 #chatbox input{flex:1;min-width:0;background:#111;color:#fff;border:0;border-radius:8px;padding:10px;font:14px 'Press Start 2P', Pixelify, WebTag, sans-serif;outline:none}
 #chatbox span{color:#aaa;font:11px 'Press Start 2P', Pixelify, WebTag, sans-serif}
+#chathist{display:none;position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:59;width:min(620px,92vw);max-height:42vh;overflow-y:auto;box-sizing:border-box;background:rgba(0,0,0,.8);border:3px solid #f59e0b;border-radius:14px;padding:8px 12px;font:12px 'Press Start 2P', Pixelify, WebTag, sans-serif;color:#fff;line-height:1.7;word-wrap:break-word}
+#chathist div{margin:3px 0}#chathist b{color:#ffd54a;font-weight:normal}#chathist .empty{color:#888}
 #chatlog{position:fixed;left:16px;bottom:110px;z-index:25;max-width:min(460px,80vw);pointer-events:none;font:12px 'Press Start 2P', Pixelify, WebTag, sans-serif;color:#fff;line-height:1.6}
 #chatlog div{background:rgba(0,0,0,.55);border-radius:8px;padding:4px 8px;margin-top:4px;transition:opacity .6s;word-wrap:break-word}
 #chatlog b{color:#ffd54a;font-weight:normal}
@@ -1281,7 +1283,22 @@ function chatFlip(f){ // mirror pass: flip the text so it reads the right way, a
 }
 // little chat log in the corner on PC (so you can read messages, including your own, without looking at bubbles)
 const chatLogEl=document.createElement('div');chatLogEl.id='chatlog';document.body.appendChild(chatLogEl);
+// chat history (your messages + everyone else's): shown whenever you open chat, on PC above the chat box and in VR above the keyboard
+const chatHist=[],CHAT_HIST_MAX=40;
+const chatHistEl=document.createElement('div');chatHistEl.id='chathist';document.body.appendChild(chatHistEl);
+['click','mousedown','mouseup','pointerdown'].forEach(ev=>chatHistEl.addEventListener(ev,e=>e.stopPropagation()));
+function chatHistFill(){
+  chatHistEl.textContent='';
+  if(!chatHist.length){const d=document.createElement('div');d.className='empty';d.textContent='No messages yet';chatHistEl.appendChild(d)}
+  else chatHist.slice(-20).forEach(m=>{const d=document.createElement('div'),n=document.createElement('b');n.textContent=m.name+': ';d.append(n,document.createTextNode(m.txt));chatHistEl.appendChild(d)});
+  chatHistEl.scrollTop=chatHistEl.scrollHeight;
+}
+function chatHistRefresh(){
+  if(chatHistEl.style.display==='block')chatHistFill();
+  try{if(kb.open&&kb.mode==='chat')kbDrawHist()}catch(e){}
+}
 function chatLog(name,txt,sys){
+  if(!sys){chatHist.push({name,txt});while(chatHist.length>CHAT_HIST_MAX)chatHist.shift();chatHistRefresh()}
   const d=document.createElement('div');
   if(sys){d.className='sys';d.textContent=txt}
   else{const n=document.createElement('b');n.textContent=name+': ';d.append(n,document.createTextNode(txt))}
@@ -1314,15 +1331,16 @@ function chatOpen(){
   chatWasLocked=document.pointerLockElement===renderer.domElement;
   Object.keys(key).forEach(k=>key[k]=false); // let go of WASD etc. so you don't keep walking while typing
   chatBox.style.display='flex';chatIn.value='';chatCount.textContent='0/'+CHAT_MAX;setTimeout(()=>chatIn.focus(),0);
+  chatHistFill();chatHistEl.style.display='block';chatHistEl.scrollTop=chatHistEl.scrollHeight; // history shows with the chat box
 }
-function chatClose(){chatBox.style.display='none';chatIn.blur()}
+function chatClose(){chatBox.style.display='none';chatHistEl.style.display='none';chatIn.blur()}
 chatIn.addEventListener('input',()=>{chatCount.textContent=chatIn.value.length+'/'+CHAT_MAX});
 chatIn.addEventListener('keydown',e=>{e.stopPropagation();
   if(e.key==='Enter'){e.preventDefault();const ok=chatSend(chatIn.value);if(ok||!chatIn.value.trim()){chatClose();if(!chatWasLocked){try{renderer.domElement.requestPointerLock()}catch(x){}}}}
   else if(e.key==='Escape'){e.preventDefault();chatClose()}});
 chatIn.addEventListener('keyup',e=>e.stopPropagation());
 ['click','mousedown','mouseup','pointerdown'].forEach(ev=>chatBox.addEventListener(ev,e=>e.stopPropagation()));
-chatIn.addEventListener('blur',()=>setTimeout(()=>{if(document.activeElement!==chatIn)chatBox.style.display='none'},100));
+chatIn.addEventListener('blur',()=>setTimeout(()=>{if(document.activeElement!==chatIn){chatBox.style.display='none';chatHistEl.style.display='none'}},100));
 addEventListener('keydown',e=>{
   if(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.isContentEditable||e.repeat)return;
   if((e.code==='Enter'||e.code==='NumpadEnter'||e.code==='Slash')&&document.pointerLockElement===renderer.domElement&&!renderer.xr.isPresenting){e.preventDefault();chatOpen()}
@@ -2755,7 +2773,7 @@ const KB_ROWS=[
   [...'QWERTYUIOP'].map(c=>({c,w:1})),
   [...'ASDFGHJKL'].map(c=>({c,w:1})),
   [{id:'shift',label:'SHIFT',w:1.7,col:'#3b82f6'},...[...'ZXCVBNM'].map(c=>({c,w:1})),{id:'ok',label:'OK',w:1.7,col:'#3ecf6a',fg:'#000'}],
-  [{id:'cancel',label:'CANCEL',w:2.4,col:'#d9534f'},{c:'@',w:1},{c:'.',w:1},{c:'-',w:1},{c:'_',w:1},{c:'?',w:1},{c:'!',w:1},{id:'space',label:'SPACE',w:3.4,col:'#555'}],
+  [{c:'@',w:1},{c:'.',w:1},{c:'-',w:1},{c:'_',w:1},{c:'?',w:1},{c:'!',w:1},{id:'space',label:'SPACE',w:5.8,col:'#555'}], // CANCEL lives at the top right of the keyboard (next to the text field), see kbBuild
 ];
 const kb={mode:'name',max:14,ret:'cos',open:false,g:null,keys:[],meshes:[],text:'',shift:true,arm:0,prevTrig:[false,false],ray:null,fcv:null,fcx:null,ftx:null};
 const _kH=V(),_kD=V(),_kO=V(),_kT=V();
@@ -2771,32 +2789,58 @@ function kbPaint(k){
 const kbPaintAll=()=>kb.keys.forEach(kbPaint);
 function kbDrawField(){
   const x=kb.fcx,W=kb.fcv.width,H=kb.fcv.height;x.fillStyle='#0b0b10';x.fillRect(0,0,W,H);
-  x.textBaseline='middle';x.textAlign='left';x.fillStyle='#ffd54a';x.font='54px "Press Start 2P", Pixelify, WebTag, sans-serif';if(kb.mode==='chat'){x.font='34px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText((kb.text.length>32?'...'+kb.text.slice(-29):kb.text)+'|',24,H/2+3,760)}else x.fillText((kb.mode==='pass'?'*'.repeat(kb.text.length):kb.text)+'|',24,H/2+3,760);
+  x.textBaseline='middle';x.textAlign='left';x.fillStyle='#ffd54a';x.font='54px "Press Start 2P", Pixelify, WebTag, sans-serif';if(kb.mode==='chat'){x.font='28px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText((kb.text.length>32?'...'+kb.text.slice(-29):kb.text)+'|',24,H/2+3,600)}else x.fillText((kb.mode==='pass'?'*'.repeat(kb.text.length):kb.text)+'|',24,H/2+3,600);
   if(!kb.text){x.fillStyle='#666';x.font='32px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(kb.mode==='code'?'room code (empty = public lobby)':kb.mode==='chat'?'type a message':kb.mode==='email'?'email':kb.mode==='pass'?'password':'name',70,H/2+3);x.fillStyle='#ffd54a'}
   x.textAlign='right';x.fillStyle='#888';x.font='32px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(kb.text.length+'/'+kb.max,W-20,H/2+3);kb.ftx.needsUpdate=true;
+}
+function kbDrawHist(){
+  if(!kb.hcx)return;
+  const x=kb.hcx,W=kb.hcv.width,H=kb.hcv.height,FS=22,LH=30;
+  x.clearRect(0,0,W,H);x.fillStyle='rgba(8,8,14,0.88)';x.fillRect(0,0,W,H);x.strokeStyle='#f59e0b';x.lineWidth=6;x.strokeRect(3,3,W-6,H-6);
+  x.font=FS+'px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textBaseline='top';x.textAlign='left';
+  const lines=[]; // newest message at the bottom; wrapped to the panel width
+  chatHist.slice(-12).forEach(m=>{
+    const head=m.name+': ',words=m.txt.split(' ');let cur='',first=true;
+    const w=s=>x.measureText(s).width;
+    words.forEach(word=>{const test=cur?cur+' '+word:word,pre=first?head:'';if(w(pre+test)>W-40&&cur){lines.push({n:first?head:'',t:cur});first=false;cur=word}else cur=test});
+    lines.push({n:first?head:'',t:cur});
+  });
+  if(!lines.length){x.fillStyle='#777';x.fillText('No messages yet',22,H-LH-14);kb.htx.needsUpdate=true;return}
+  const rows=Math.floor((H-24)/LH),show=lines.slice(-rows);
+  show.forEach((l,i)=>{const y=H-14-(show.length-i)*LH;let px=22;if(l.n){x.fillStyle='#ffd54a';x.fillText(l.n,px,y);px+=x.measureText(l.n).width}else px=22+2*FS;x.fillStyle='#fff';x.fillText(l.t,px,y)});
+  kb.htx.needsUpdate=true;
 }
 function kbBuild(){
   if(kb.g)return;
   const U=KB_U,H=6.75*U,top=H/2,g=new THREE.Group();g.visible=false;scene.add(g);kb.g=g;kb.ray=new THREE.Raycaster();
   const board=new THREE.Mesh(new THREE.BoxGeometry(12.4*U,H,0.06),new THREE.MeshBasicMaterial({color:0xe6e2d3}));board.position.z=KB_FRONT-0.03;g.add(board);
-  kb.fcv=document.createElement('canvas');kb.fcv.width=1024;kb.fcv.height=102;kb.fcx=kb.fcv.getContext('2d');
+  kb.fcv=document.createElement('canvas');kb.fcv.width=820;kb.fcv.height=102;kb.fcx=kb.fcv.getContext('2d');
   kb.ftx=new THREE.CanvasTexture(kb.fcv);kb.ftx.colorSpace=THREE.SRGBColorSpace;
-  const field=new THREE.Mesh(new THREE.PlaneGeometry(12.0*U,1.2*U),new THREE.MeshBasicMaterial({map:kb.ftx}));field.position.set(0,top-0.8*U,KB_FRONT+0.002);g.add(field);
+  const field=new THREE.Mesh(new THREE.PlaneGeometry(9.6*U,1.2*U),new THREE.MeshBasicMaterial({map:kb.ftx}));field.position.set(-1.2*U,top-0.8*U,KB_FRONT+0.002);g.add(field);
+  // chat history panel floating just above the keyboard (only shown in chat mode)
+  kb.hcv=document.createElement('canvas');kb.hcv.width=1024;kb.hcv.height=360;kb.hcx=kb.hcv.getContext('2d');
+  kb.htx=new THREE.CanvasTexture(kb.hcv);kb.htx.colorSpace=THREE.SRGBColorSpace;
+  kb.hm=new THREE.Mesh(new THREE.PlaneGeometry(12.4*U,12.4*U*360/1024),new THREE.MeshBasicMaterial({map:kb.htx,transparent:true}));
+  kb.hm.position.set(0,top+0.12*U+6.2*U*360/1024,KB_FRONT+0.002);kb.hm.visible=false;g.add(kb.hm);
   const side=new THREE.MeshBasicMaterial({color:0x6f6f69});
+  const addKey=(d,cx,y)=>{
+    const pw=d.w*U,cv=document.createElement('canvas');cv.width=Math.round(d.w*80);cv.height=80;
+    const tx=new THREE.CanvasTexture(cv);tx.colorSpace=THREE.SRGBColorSpace;
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(pw-0.1*U,0.9*U,KB_KD),[side,side,side,side,new THREE.MeshBasicMaterial({map:tx}),side]);
+    const k={def:d,x:cx,y,pw,ph:U,mesh,cv,c2:cv.getContext('2d'),tx,off:0,target:0,flash:0,down:false};
+    mesh.position.set(k.x,y,KB_FRONT+KB_KD/2);mesh.userData.k=k;g.add(mesh);kb.keys.push(k);kb.meshes.push(mesh);
+  };
   KB_ROWS.forEach((row,ri)=>{
     let rx=-row.reduce((a,d)=>a+d.w,0)*U/2;const y=top-2.05*U-ri*U;
-    row.forEach(d=>{
-      const pw=d.w*U,cv=document.createElement('canvas');cv.width=Math.round(d.w*80);cv.height=80;
-      const tx=new THREE.CanvasTexture(cv);tx.colorSpace=THREE.SRGBColorSpace;
-      const mesh=new THREE.Mesh(new THREE.BoxGeometry(pw-0.1*U,0.9*U,KB_KD),[side,side,side,side,new THREE.MeshBasicMaterial({map:tx}),side]);
-      const k={def:d,x:rx+pw/2,y,pw,ph:U,mesh,cv,c2:cv.getContext('2d'),tx,off:0,target:0,flash:0,down:false};
-      mesh.position.set(k.x,y,KB_FRONT+KB_KD/2);mesh.userData.k=k;g.add(mesh);kb.keys.push(k);kb.meshes.push(mesh);rx+=pw;
-    });
+    row.forEach(d=>{addKey(d,rx+d.w*U/2,y);rx+=d.w*U});
   });
+  // CANCEL at the TOP right, level with the text field: easy to see and reach even if the keyboard ends up in the floor
+  addKey({id:'cancel',label:'CANCEL',w:2.3,col:'#d9534f'},4.85*U,top-0.8*U);
 }
 function kbOpen(mode='name'){
   kbBuild();kb.mode=mode;kb.max=mode==='code'?16:mode==='chat'?CHAT_MAX:(mode==='email'||mode==='pass')?64:KB_MAX;kb.ret=menuPage;kb.text=mode==='code'?roomCode:mode==='chat'?'':mode==='email'?vrAcct.email:mode==='pass'?vrAcct.pass:myName();kb.shift=(mode==='name'||mode==='chat')&&!kb.text.length;kb.arm=0.6;kb.prevTrig=[true,true]; // trigger is still down from the menu click
   kb.keys.forEach(k=>{k.off=0;k.target=0;k.flash=0;k.down=false;k.mesh.position.z=KB_FRONT+KB_KD/2;kbPaint(k)});kbDrawField();
+  kb.hm.visible=(mode==='chat');if(mode==='chat')kbDrawHist(); // chat history above the keyboard
   const xc=renderer.xr.getCamera();rig.localToWorld(_kH.copy(xc.position));_mq.copy(rig.quaternion).multiply(xc.quaternion);
   _kD.set(0,0,-1).applyQuaternion(_mq);_kD.y=0;if(_kD.lengthSq()<1e-4)_kD.set(0,0,-1);_kD.normalize();
   kb.g.position.copy(_kH).addScaledVector(_kD,0.9);kb.g.position.y=_kH.y-0.6;
