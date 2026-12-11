@@ -376,17 +376,34 @@ const stumpSolids=[];
     const m=mount(226,3.3);
     // Lazy: only remember where the mirror goes. The real Reflector is built by ensureMirror() the first time you walk close (see mirrorDistTick).
     mirSpec={x:m.x+m.nx*0.01,y:FY+1.4,z:m.z+m.nz*0.01,yaw:m.yaw};
-    box(3.3,2.9,m.back,wood,m.x-m.nx*m.back/2,FY+1.15,m.z-m.nz*m.back/2,m.yaw);
+    const mirBack=box(3.3,2.9,m.back,wood,m.x-m.nx*m.back/2,FY+1.15,m.z-m.nz*m.back/2,m.yaw);
+    solids.splice(solids.indexOf(mirBack),1); // visual only: the mirror has NO collider (you and your hands pass through it)
   }
-  // --- rules board: middle of the back wall ---
+  // --- rules board: middle of the back wall. SOLID: board() adds its frame to `solids`, so bodies and hands collide with it ---
   {
     const m=mount(270,2.8);
-    board(m,2.6,1.6,1.95,(x,W,H)=>{
+    const RULES=[ // [rule, second line]. Keep each line short: the pixel font is wide, ~28 characters per line
+      ['1. Be respectful','No harassment, bullying or threats'],
+      ['2. No hate speech','No racism, sexism, homophobia, slurs'],
+      ['3. No doxing','Never share anyone\'s personal info'],
+      ['4. Keep it appropriate','No sexual or NSFW names or acts'],
+      ['5. No cheating','No exploits or glitch abuse. Report them'],
+      ['6. No spamming','Chat, voice, or mic noise'],
+      ['7. No impersonating','Players, staff, or the owner'],
+      ['8. No trolling or griefing','Do not ruin games on purpose'],
+    ];
+    board(m,2.6,2.5,2.0,(x,W,H)=>{
       x.fillStyle='#2b1a0c';x.fillRect(0,0,W,H);x.strokeStyle='#d9a45b';x.lineWidth=10;x.strokeRect(14,14,W-28,H-28);
-      x.textBaseline='middle';x.textAlign='center';x.fillStyle='#ffd54a';x.font='58px '+FONT;x.fillText('SERVER RULES',W/2,H*0.15,W-80);
-      x.fillStyle='#d9a45b';x.fillRect(80,H*0.26,W-160,5);
-      x.textAlign='left';x.fillStyle='#fff';x.font='38px '+FONT;
-      ['1. Be respectful','2. No doxing','3. No hate speech','4. Keep it appropriate'].forEach((l,i)=>x.fillText(l,90,H*0.42+i*H*0.17,W-180));
+      x.textBaseline='middle';x.textAlign='center';x.fillStyle='#ffd54a';x.font='58px '+FONT;x.fillText('SERVER RULES',W/2,H*0.07,W-80);
+      x.fillStyle='#d9a45b';x.fillRect(80,H*0.125,W-160,5);
+      x.textAlign='left';
+      RULES.forEach((r,i)=>{const y=H*0.19+i*H*0.0925;
+        x.fillStyle='#fff';x.font='34px '+FONT;x.fillText(r[0],70,y,W-140);
+        x.fillStyle='#d9a45b';x.font='22px '+FONT;x.fillText(r[1],70,y+H*0.04,W-140)});
+      x.fillStyle='#d9a45b';x.fillRect(80,H*0.915,W-160,5);
+      x.textAlign='center';x.fillStyle='#ffd54a';x.font='22px '+FONT;
+      x.fillText('Dodging a rule still counts as breaking it.',W/2,H*0.945,W-100);
+      x.fillStyle='#fff';x.fillText('Staff have the final say. Rule breakers can be banned.',W/2,H*0.975,W-100);
     });
   }
   // --- recording set: green screen on the wall + anchor desk. Two buttons on the desk: NONE (no green screen, just the normal stump wall) / GREEN (green screen). Touch with a hand; only changes YOUR view ---
