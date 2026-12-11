@@ -3407,7 +3407,10 @@ function adaptRes(){
 const MIRROR_ON_DIST=12,MIRROR_OFF_DIST=14,_mirV=V(),_mirM=V();
 function mirrorDistTick(){
   if(!mirSpec)return;
-  (renderer.xr.isPresenting?renderer.xr.getCamera():cam).getWorldPosition(_mirV);
+  // In the headset the XR camera's position is relative to the camera rig, so it has to go through the rig to get a real world position
+  // (getWorldPosition on it alone gave a spot near the map origin, which is far from the stump, so the mirror never switched on on Quest).
+  if(renderer.xr.isPresenting){rig.updateWorldMatrix(true,false);rig.localToWorld(_mirV.copy(renderer.xr.getCamera().position))}
+  else cam.getWorldPosition(_mirV);
   _mirM.set(mirSpec.x,mirSpec.y,mirSpec.z);
   const d=_mirV.distanceTo(_mirM);
   if(d<MIRROR_ON_DIST){
