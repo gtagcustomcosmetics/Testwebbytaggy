@@ -374,7 +374,7 @@ const stumpSolids=[];
   // --- mirror: left wall (as you walk in from the doorway) ---
   {
     const m=mount(226,3.3);
-    const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:1024,textureHeight:768,color:0xdddddd});
+    const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:512,textureHeight:384,color:0xdddddd,multisample:0});
     mir.position.set(m.x+m.nx*0.01,FY+1.4,m.z+m.nz*0.01);mir.rotation.y=m.yaw;scene.add(mir);selfMirror=mir;try{mir.getRenderTarget().stencilBuffer=true}catch(e){}
     box(3.3,2.9,m.back,wood,m.x-m.nx*m.back/2,FY+1.15,m.z-m.nz*m.back/2,m.yaw);
   }
@@ -1134,8 +1134,9 @@ function chatTick(dt){
   spkTickG(P.g,myTalking,!!P.third,dt); // your own icon: third person, mirror, camera shots (not first person, it would block your view)
   remotes.forEach((r,id)=>{const v=voiceCalls.get(id);spkTickG(r.g,!!(v&&v.talking)&&!mutedIds.has(id),!mutedIds.has(id),dt)});
 }
+let chatCamRef=null,gFrame=0; // chatCamRef = the in-game camera (set when the camera rig loads); gFrame = frame counter for the mirror throttle
 function chatPass(on,showOwn){ // camera captures: size/fade the bubbles from the CAMERA's point of view (on=true), then put them back for the normal view (on=false)
-  const ref=on?c2:(renderer.xr.isPresenting?renderer.xr.getCamera():cam);ref.getWorldPosition(_chC);
+  const ref=(on&&chatCamRef)?chatCamRef:(renderer.xr.isPresenting?renderer.xr.getCamera():cam);ref.getWorldPosition(_chC);
   const go=(g,vis)=>{if(!g.spk&&(!g.chat||!g.chat.length))return;
     g.group.getWorldPosition(_chW);const dist=_chW.distanceTo(_chC),k=Math.max(1,dist/CHAT_NEAR),
       df=dist<=CHAT_FADE0?1:dist>=CHAT_FADE1?0:1-(dist-CHAT_FADE0)/(CHAT_FADE1-CHAT_FADE0);
@@ -2949,7 +2950,7 @@ function placeCam(){
 camBring=()=>{rig.updateMatrixWorld(true);headPose();placeCam()};
 
 /* ---- camera view / photo / record ---- */
-const c2=new THREE.PerspectiveCamera(70,16/9,XR_DEPTH_NEAR,500),qFlip=new THREE.Quaternion().setFromAxisAngle(V(0,1,0),Math.PI);
+const c2=new THREE.PerspectiveCamera(70,16/9,XR_DEPTH_NEAR,500),qFlip=new THREE.Quaternion().setFromAxisAngle(V(0,1,0),Math.PI);chatCamRef=c2;
 // Apply the initial preview size only after c2 exists; calling this earlier aborts camera setup.
 setCameraOrientation();
 const _fpO=V(),_fpE=new THREE.Euler();
@@ -2990,7 +2991,8 @@ function renderCamInner(){
   r2.setRenderTarget(null);
   r2.setScissorTest(false);
   r2.setClearColor(0x000000,1);
-  r2.render(scene,c2);
+  const mirVis=selfMirror?selfMirror.visible:true;if(selfMirror)selfMirror.visible=false; // no mirror inside the camera view: it would add a whole extra scene pass
+  try{r2.render(scene,c2)}finally{if(selfMirror)selfMirror.visible=mirVis}
   if(P.tag)P.tag.visible=tagWas;chatPass(false);
   // Preview for the 16:9 screen on the camera model: portrait gets black bars here only, never in the capture.
   pc.fillStyle='#000';pc.fillRect(0,0,960,540);
@@ -3197,7 +3199,12 @@ function setSelfHead(hide){
 }
 if(selfMirror){ // the mirror draws its own pass inside renderer.render: show the head for that pass, then hide it again
   const origMirror=selfMirror.onBeforeRender;
+  let mirDone=-1;
   selfMirror.onBeforeRender=function(...a){
+    if(a[0]!==renderer)return;                 // only the main view draws the mirror
+    if(mirDone===gFrame)return;                // VR: second eye reuses the first eye's pass
+    if((gFrame&1)&&mirDone>=0)return;          // every other frame is enough for a mirror
+    mirDone=gFrame;
     const was=selfHeadHidden;
     if(was)setSelfHead(false);
     setTagFlip(true);
@@ -3225,8 +3232,19 @@ function adaptRes(){
   const fps=1000*prN/prT;prT=0;prN=0;
   if(fps<40&&prCur>PR_MIN){prCur=Math.max(PR_MIN,prCur-0.25);renderer.setPixelRatio(prCur);renderer.setSize(innerWidth,innerHeight);prHold=now+4000}
 }
+// Mirror only renders when you're close to it (across the map it's switched off completely, so it costs nothing).
+// MIRROR_ON_DIST = turns on inside this, MIRROR_OFF_DIST = turns off outside this (a bit bigger, so it can't flicker at the edge). Tune these.
+const MIRROR_ON_DIST=12,MIRROR_OFF_DIST=14,_mirV=V(),_mirM=V();
+function mirrorDistTick(){
+  if(!selfMirror)return;
+  (renderer.xr.isPresenting?renderer.xr.getCamera():cam).getWorldPosition(_mirV);
+  selfMirror.getWorldPosition(_mirM);
+  const d=_mirV.distanceTo(_mirM);
+  if(selfMirror.visible&&d>MIRROR_OFF_DIST)selfMirror.visible=false;
+  else if(!selfMirror.visible&&d<MIRROR_ON_DIST)selfMirror.visible=true;
+}
 renderer.setAnimationLoop(()=>{
-  adaptRes();blinkTick();const dt=Math.max(1e-4,Math.min(clock.getDelta(),1/30));t+=dt; // never 0 (the first frame) so nothing divides by zero
+  gFrame++;adaptRes();blinkTick();const dt=Math.max(1e-4,Math.min(clock.getDelta(),1/30));t+=dt; // never 0 (the first frame) so nothing divides by zero
   try{if(renderer.xr.isPresenting)stepVR(dt);else stepPlayer(dt)}catch(e){reportErr('movement',e)}
   try{if(P.g.spin)P.g.spin.rotation.y+=dt*25;
   voidTick();afkTick();furTick(t);stepRemotes(dt);mocapTick();chatTick(dt);netTick(dt);gameTick(dt);voiceTick();vrMenuTick(dt);camTick(dt);stumpTick(dt);kbTick(dt);lbTick(dt)}catch(e){reportErr('update',e)}
@@ -3237,6 +3255,7 @@ renderer.setAnimationLoop(()=>{
   /* speed readout removed */
   if(P.tag)P.tag.visible=P.third;
   updateTagVis();
+  mirrorDistTick();
   setSelfHead(!P.third);renderer.render(scene,cam);setSelfHead(false);
 });
 </script></body></html>
