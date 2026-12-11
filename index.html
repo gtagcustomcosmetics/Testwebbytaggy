@@ -52,6 +52,11 @@ body.banned #pcmenu{display:none !important} /* banned accounts get no menu */
 #chatbox span{color:#aaa;font:11px 'Press Start 2P', Pixelify, WebTag, sans-serif}
 #chathist{display:none;position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:59;width:min(620px,92vw);max-height:42vh;overflow-y:auto;box-sizing:border-box;background:rgba(0,0,0,.8);border:3px solid #f59e0b;border-radius:14px;padding:8px 12px;font:12px 'Press Start 2P', Pixelify, WebTag, sans-serif;color:#fff;line-height:1.7;word-wrap:break-word}
 #chathist div{margin:3px 0}#chathist b{color:#ffd54a;font-weight:normal}#chathist .empty{color:#888}
+#pmchathist{height:260px;overflow-y:auto;box-sizing:border-box;background:rgba(0,0,0,.55);border:3px solid #f59e0b;border-radius:14px;padding:8px 12px;margin:7px 0;text-align:left;font:12px 'Press Start 2P', Pixelify, WebTag, sans-serif;color:#fff;line-height:1.7;word-wrap:break-word}
+#pmchathist div{margin:3px 0}#pmchathist b{color:#ffd54a;font-weight:normal}#pmchathist .empty{color:#888}
+#pmchatrow{display:flex;gap:8px;align-items:center;margin:7px 0}
+#pmchatrow input{flex:1;min-width:0;background:#111;color:#fff;border:3px solid #f59e0b;border-radius:10px;padding:10px;font:14px 'Press Start 2P', Pixelify, WebTag, sans-serif;outline:none}
+#pmchatrow span{color:#aaa;font:11px 'Press Start 2P', Pixelify, WebTag, sans-serif}
 #chatlog{position:fixed;left:16px;bottom:110px;z-index:25;max-width:min(460px,80vw);pointer-events:none;font:12px 'Press Start 2P', Pixelify, WebTag, sans-serif;color:#fff;line-height:1.6}
 #chatlog div{background:rgba(0,0,0,.55);border-radius:8px;padding:4px 8px;margin-top:4px;transition:opacity .6s;word-wrap:break-word}
 #chatlog b{color:#ffd54a;font-weight:normal}
@@ -3229,11 +3234,11 @@ const title=document.createElement('div');title.id='pmtitle';pm.appendChild(titl
 const pages={},upds=[];
 const mk=n=>{const d=document.createElement('div');pages[n]=d;pm.appendChild(d);return d};
 const refresh=()=>upds.forEach(u=>u());
-const show=n=>{if(n==='mocap'&&!isOwner())n='main';Object.entries(pages).forEach(([k,d])=>d.style.display=k===n?'block':'none');title.textContent={main:'MENU',cos:'COSMETICS',names:'NAMES AND CODES',mocap:'MOCAP'}[n];if(n==='names'){const t=document.getElementById('tabNames');if(t)t.click()}refresh()};
+const show=n=>{if(n==='mocap'&&!isOwner())n='main';Object.entries(pages).forEach(([k,d])=>d.style.display=k===n?'block':'none');title.textContent={main:'MENU',cos:'COSMETICS',names:'NAMES AND CODES',mocap:'MOCAP',chat:'CHAT'}[n];if(n==='chat')setTimeout(()=>chIn.focus(),0);if(n==='names'){const t=document.getElementById('tabNames');if(t)t.click()}refresh()};
 const btn=(pg,fn,upd)=>{const b=document.createElement('button');b.className='pmb';b.onclick=()=>{fn();refresh()};pg.appendChild(b);upds.push(()=>{const r=upd();b.textContent=r[0];b.style.background=r[1];b.style.color=r[2]||'#fff';b.style.opacity=r[3]?.45:1});return b};
 const onoff=(v,t,x)=>[t+': '+(v?'ON':'OFF')+(x||''),v?'#3ecf6a':'#d9534f',v?'#000':'#fff'];
 const resume=()=>renderer.domElement.requestPointerLock();
-const main=mk('main'),cp=mk('cos'),np=mk('names'),mp=mk('mocap');
+const main=mk('main'),cp=mk('cos'),np=mk('names'),mp=mk('mocap'),chp=mk('chat');
 const back=pg=>btn(pg,()=>show('main'),()=>['< Back','#555']);
 btn(main,()=>setMic(!micOn),()=>onoff(micOn,'Mic',micOn&&micOK===false?' (no mic)':''));
 btn(main,()=>setHear(!hearOn),()=>onoff(hearOn,'Hear others'));
@@ -3243,7 +3248,7 @@ btn(main,()=>{camBring();resume()},()=>['Bring camera to me','#8b5cf6']);
 btn(main,()=>show('cos'),()=>['Cosmetics  >','#db2777']);
 btn(main,()=>show('names'),()=>['Names and codes  >','#7c3aed']);
 {const mb=btn(main,()=>show('mocap'),()=>[mocap.rec?'Mocap: REC '+mocapSecs()+'s  >':'Mocap  >',mocap.rec?'#d9534f':'#0ea5a4']);upds.push(()=>{mb.style.display=isOwner()?'':'none'})} // Mocap: owner only
-btn(main,()=>chatOpen(),()=>['\u{1F4AC} Chat','#f59e0b','#000',amBanned()]);
+btn(main,()=>show('chat'),()=>['\u{1F4AC} Chat  >','#f59e0b','#000',amBanned()]);
 gb.className='pmb';gb.style.background='#2a9df4';gb.style.color='#fff';main.appendChild(gb);
 btn(main,resume,()=>['Resume','#444']);
 const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat. Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
@@ -3260,6 +3265,28 @@ btn(mp,()=>mocapClear(),()=>{const n=mocap.times.length;return ['Clear take','#0
 btn(mp,()=>{mocap.map=!mocap.map;try{localStorage.setItem('monkeMocapMap',mocap.map?'1':'0')}catch(e){}},()=>onoff(mocap.map,'Include map'));
 btn(mp,()=>{mocap.players=!mocap.players;try{localStorage.setItem('monkeMocapPlayers',mocap.players?'1':'0')}catch(e){}},()=>onoff(mocap.players,'Include other players'));
 const mm=document.createElement('div');mm.className='pmmsg';mp.appendChild(mm);upds.push(()=>{mm.textContent=mocap.msg||''});
+// ---- Chat page: message history + a text box, inside the menu (same data as the in-game chat) ----
+back(chp);
+const chH=document.createElement('div');chH.id='pmchathist';chp.appendChild(chH);
+const chRow=document.createElement('div');chRow.id='pmchatrow';
+const chIn=document.createElement('input');chIn.maxLength=CHAT_MAX;chIn.placeholder='Say something...';chIn.autocomplete='off';
+const chCnt=document.createElement('span');chCnt.textContent='0/'+CHAT_MAX;
+chRow.append(chIn,chCnt);chp.appendChild(chRow);
+const chatPageSend=()=>{if(chatSend(chIn.value)){chIn.value='';chCnt.textContent='0/'+CHAT_MAX}chIn.focus();refresh()};
+chIn.addEventListener('input',()=>{chCnt.textContent=chIn.value.length+'/'+CHAT_MAX});
+chIn.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();chatPageSend()}});
+chIn.addEventListener('keyup',e=>e.stopPropagation());
+btn(chp,chatPageSend,()=>['Send','#f59e0b','#000',amBanned()]);
+let chKey='';
+upds.push(()=>{
+  chIn.disabled=amBanned();
+  const last=chatHist[chatHist.length-1],k=chatHist.length+'|'+(last?last.name+last.txt:'');
+  if(k===chKey)return;chKey=k; // only rebuild when something new arrived, so scrolling isn't reset every refresh
+  chH.textContent='';
+  if(!chatHist.length){const d=document.createElement('div');d.className='empty';d.textContent='No messages yet';chH.appendChild(d)}
+  else chatHist.slice(-20).forEach(m=>{const d=document.createElement('div'),n=document.createElement('b');n.textContent=m.name+': ';d.append(n,document.createTextNode(m.txt));chH.appendChild(d)});
+  chH.scrollTop=chH.scrollHeight;
+});
 ['click','mousedown','mouseup'].forEach(ev=>pm.addEventListener(ev,e=>e.stopPropagation()));
 $('help').appendChild(pm);show('main');
 setInterval(()=>{if(document.body.classList.contains('menu'))refresh();else if(title.textContent!=='MENU')show('main')},400);
