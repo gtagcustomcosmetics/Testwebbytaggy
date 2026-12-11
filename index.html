@@ -331,7 +331,7 @@ function groundBelow(x,z,referenceY){
 // Clustered on the back half of the stump, doorway side left open: mirror | rules board | recording set (desk + green screen) (left to right as you face the back wall).
 // Everything is placed against the real inner wall of the stump: WALL_R is the measured distance from the stump centre to the inner wall
 // every 5 degrees (angle = atan2(z,x), so 0 = +X, 90 = +Z = the doorway, 180 = -X, 270 = -Z = back wall). Re-measure it if the stump model changes.
-let selfMirror=null;
+let selfMirror=null,mirSpec=null;
 let stumpTick=()=>{};
 const STUMP={c:{x:-2.5,z:-20.17},floor:1.17};
 const stumpSolids=[];
@@ -374,8 +374,8 @@ const stumpSolids=[];
   // --- mirror: left wall (as you walk in from the doorway) ---
   {
     const m=mount(226,3.3);
-    const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:512,textureHeight:384,color:0xdddddd,multisample:0});
-    mir.position.set(m.x+m.nx*0.01,FY+1.4,m.z+m.nz*0.01);mir.rotation.y=m.yaw;scene.add(mir);selfMirror=mir;try{mir.getRenderTarget().stencilBuffer=true}catch(e){}
+    // Lazy: only remember where the mirror goes. The real Reflector is built by ensureMirror() the first time you walk close (see mirrorDistTick).
+    mirSpec={x:m.x+m.nx*0.01,y:FY+1.4,z:m.z+m.nz*0.01,yaw:m.yaw};
     box(3.3,2.9,m.back,wood,m.x-m.nx*m.back/2,FY+1.15,m.z-m.nz*m.back/2,m.yaw);
   }
   // --- rules board: middle of the back wall ---
@@ -3197,10 +3197,14 @@ function setSelfHead(hide){
   h.updateMatrixWorld(true);
   const sk=selfSkeletons();for(let i=0;i<sk.length;i++)sk[i].update();
 }
-if(selfMirror){ // the mirror draws its own pass inside renderer.render: show the head for that pass, then hide it again
-  const origMirror=selfMirror.onBeforeRender;
-  let mirDone=-1;
-  selfMirror.onBeforeRender=function(...a){
+// Builds the mirror the first time it's needed (called from mirrorDistTick). Safe to call again: it only builds once.
+function ensureMirror(){
+  if(selfMirror||!mirSpec)return selfMirror;
+  const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:512,textureHeight:384,color:0xdddddd,multisample:0});
+  mir.position.set(mirSpec.x,mirSpec.y,mirSpec.z);mir.rotation.y=mirSpec.yaw;
+  try{mir.getRenderTarget().stencilBuffer=true}catch(e){}
+  const origMirror=mir.onBeforeRender;
+  mir.onBeforeRender=function(...a){ // the mirror draws its own pass inside renderer.render: show the head for that pass, then hide it again
     if(a[0]!==renderer)return;                 // only the main view draws the mirror
     if(mirDone===gFrame)return;                // VR: second eye reuses the first eye's pass
     if((gFrame&1)&&mirDone>=0)return;          // every other frame is enough for a mirror
@@ -3208,11 +3212,13 @@ if(selfMirror){ // the mirror draws its own pass inside renderer.render: show th
     const was=selfHeadHidden;
     if(was)setSelfHead(false);
     setTagFlip(true);
-    origMirror.apply(this,a);
-    setTagFlip(false);
-    if(was)setSelfHead(true);
+    try{origMirror.apply(this,a)}finally{setTagFlip(false);if(was)setSelfHead(true)}
   };
+  mirDone=-1;
+  scene.add(mir);selfMirror=mir;
+  return mir;
 }
+let mirDone=-1;
 
 // on-screen error report (so a broken frame is visible instead of silently freezing part of the game)
 const errBox=document.createElement('div');errBox.style.cssText='position:fixed;left:8px;bottom:8px;max-width:70vw;z-index:99999;background:#400c;color:#ffb0b0;font:12px monospace;padding:6px 10px;border-radius:6px;white-space:pre-wrap;display:none;pointer-events:auto';
@@ -3236,12 +3242,14 @@ function adaptRes(){
 // MIRROR_ON_DIST = turns on inside this, MIRROR_OFF_DIST = turns off outside this (a bit bigger, so it can't flicker at the edge). Tune these.
 const MIRROR_ON_DIST=12,MIRROR_OFF_DIST=14,_mirV=V(),_mirM=V();
 function mirrorDistTick(){
-  if(!selfMirror)return;
+  if(!mirSpec)return;
   (renderer.xr.isPresenting?renderer.xr.getCamera():cam).getWorldPosition(_mirV);
-  selfMirror.getWorldPosition(_mirM);
+  _mirM.set(mirSpec.x,mirSpec.y,mirSpec.z);
   const d=_mirV.distanceTo(_mirM);
-  if(selfMirror.visible&&d>MIRROR_OFF_DIST)selfMirror.visible=false;
-  else if(!selfMirror.visible&&d<MIRROR_ON_DIST)selfMirror.visible=true;
+  if(d<MIRROR_ON_DIST){
+    const fresh=!selfMirror,m=ensureMirror();
+    if(fresh||!m.visible){m.visible=true;mirDone=-1} // mirDone=-1 forces a render this frame so it never shows a stale/black image
+  }else if(selfMirror&&selfMirror.visible&&d>MIRROR_OFF_DIST)selfMirror.visible=false;
 }
 renderer.setAnimationLoop(()=>{
   gFrame++;adaptRes();blinkTick();const dt=Math.max(1e-4,Math.min(clock.getDelta(),1/30));t+=dt; // never 0 (the first frame) so nothing divides by zero
