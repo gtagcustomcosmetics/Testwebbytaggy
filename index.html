@@ -2941,7 +2941,22 @@ const c2=new THREE.PerspectiveCamera(70,16/9,XR_DEPTH_NEAR,500),qFlip=new THREE.
 // Apply the initial preview size only after c2 exists; calling this earlier aborts camera setup.
 setCameraOrientation();
 const _fpO=V(),_fpE=new THREE.Euler();
+let camFails=0,camSkipUntil=0;
+renderer.xr.addEventListener('sessionstart',()=>{camSkipUntil=performance.now()+1500;camFails=0}); // let the headset settle before the camera screen starts drawing
 function renderCam(){
+  if(camFails>=3)return; // camera screen kept failing: stop drawing it instead of breaking the VR view
+  const hv0=hudPlane.visible,mv0=menuG.visible,lv0=lasers.map(l=>l.visible),tv0=P.tag?P.tag.visible:false,sh0=selfHeadHidden;
+  try{renderCamInner()}
+  catch(e){camFails++;console.error('renderCam failed ('+camFails+'/3)',e);try{reportErr('camera screen',e)}catch(_){}}
+  finally{ // always put everything back, even if drawing the camera screen threw halfway
+    cm.visible=renderer.xr.isPresenting;menuG.visible=mv0;hudPlane.visible=hv0;lasers.forEach((l,i)=>l.visible=lv0[i]);
+    if(P.tag)P.tag.visible=tv0;
+    try{chatPass(false)}catch(_){}
+    try{setSelfHead(sh0)}catch(_){}
+    try{r2.setRenderTarget(null)}catch(_){}
+  }
+}
+function renderCamInner(){
   let hideHead=false;
   if(cst.firstPerson){
     // FIRST mode: film from the avatar's head bone, not the headset (the headset sits out in the third-person view).
@@ -3144,7 +3159,7 @@ camTick=function(dt){
   ui();
   // camera screen at ~24fps, only when it's nearby or recording
   camAcc+=dt;
-  if(camAcc>=1/24&&(cst.rec||cm.position.distanceTo(hp)<8)){camAcc=0;renderCam()}
+  if(camAcc>=1/24&&performance.now()>camSkipUntil&&(cst.rec||cm.position.distanceTo(hp)<8)){camAcc=0;renderCam()}
 };
 }
 
