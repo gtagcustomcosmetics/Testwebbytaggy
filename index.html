@@ -520,7 +520,7 @@ const stumpSolids=[];
 }
 // ---------- gorilla rig (arm bones aimed at a target direction) ----------
 function makeGorilla(src=playerGltf,quiet=false){
-  const group=new THREE.Group(),model=clone(src.scene);group.add(model);scene.add(group);
+  const group=new THREE.Group(),model=clone(src.scene);group.add(model);scene.add(group);group.userData.isGorilla=true;
   const rig={upper:[],lower:[],wrist:[],sh:[],len:[],lu:[],ll:[],ws:[],ws0:[],wq0:[],uq0:[],lq0:[]};
   const meshes=[];
   // Playermodel.glb armature. Match normalized names so both spaces and
@@ -1919,6 +1919,7 @@ function whooshSfx(speed){const n=performance.now();if(speed<3.5||n-lastWhoosh<2
 // ---------- game modes: host chooses Casual or Tag. 1-3 players: classic tag; 4+ players: infection tag ----------
 const TAG_DIST=1.3,HAND_TAG=0.65,HEAD_START=5000,OVER_TIME=6000;
 const game={ls:false,mode:'free',phase:'wait',tagged:new Set(),eliminated:new Set(),winner:null,msg:'',hsEnd:0,overAt:0,syncT:0,modeLock:0};
+game.roster=null; // host only: who was here on the last tick, so late joiners can be spotted
 const MODE_COOLDOWN=5*60*1000; // after the host changes the game mode, it can't be changed again for 5 minutes
 const modeLeft=()=>Math.max(0,Math.ceil((game.modeLock-performance.now())/1000)),fmtT=t=>Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
 const INFECT_MIN=4; // more than 3 players = infection tag, 3 or fewer = classic tag
@@ -1929,6 +1930,7 @@ function gameState(extra){return Object.assign({t:'g',ls:game.ls,mode:game.mode,
 function sendGame(extra){netSend(gameState(extra));if(extra&&extra.ev)gameEvent(extra.ev,extra.v);refreshGM()}
 function applyGame(d){
   if(net&&net.host)return;
+  game.roster=null; // if you take over as host, start from whoever is here
   const ids=a=>new Set((Array.isArray(a)?a:[]).filter(x=>typeof x==='string'));
   game.ls=!!d.ls;game.mode=d.mode==='tag'?'tag':'free';game.phase=['wait','play','over'].includes(d.phase)?d.phase:'wait';
   game.tagged=ids(d.tagged);game.eliminated=ids(d.eliminated);game.winner=typeof d.winner==='string'?d.winner:null;game.msg=typeof d.msg==='string'?d.msg.slice(0,80):'';
@@ -1945,6 +1947,7 @@ function startRound(){
   const ids=allIds();
   if(ids.length<2){game.phase='wait';game.tagged.clear();game.msg='';sendGame();return}
   game.ls=ids.length>=INFECT_MIN;game.tagged=new Set([ids[Math.floor(Math.random()*ids.length)]]);game.eliminated.clear();game.winner=null;game.phase='play';game.hsEnd=performance.now()+HEAD_START;
+  game.roster=new Set(ids);
   sendGame({ev:'start'});
 }
 function hostSetMode(m){
@@ -1956,7 +1959,7 @@ function hostSetMode(m){
 }
 function playersInfo(){
   const w=k=>P.g.rig.wrist[k].getWorldPosition(V()),me={id:myId(),pos:P.g.group.position.clone(),hands:[w(0),w(1)]};
-  return [me,...[...remotes].map(([id,r])=>({id,pos:r.pos,hands:r.h}))];
+  return [me,...[...remotes].filter(([,r])=>r.tp).map(([id,r])=>({id,pos:r.pos,hands:r.h}))];
 }
 function hostTick(dt){
   game.syncT-=dt;if(game.syncT<=0){game.syncT=2;netSend(gameState())}   // re-broadcast now and then so nobody gets stuck out of sync
@@ -1974,6 +1977,13 @@ function hostTick(dt){
     game.ls=wantInf;
     if(!wantInf&&game.tagged.size>1){const t=[...game.tagged],keep=t[Math.floor(Math.random()*t.length)];game.tagged=new Set([keep])} // back to classic: only one person stays IT
     sendGame({ev:'mode'});
+  }
+  // infection: anyone who arrives while a round is running joins as infected (stops spawn camping)
+  const late=game.roster?ids.filter(id=>!game.roster.has(id)):[];
+  game.roster=new Set(ids);
+  if(infectionMode()&&game.phase==='play'&&late.length){
+    late.forEach(id=>game.tagged.add(id));
+    late.forEach(id=>sendGame({ev:'tag',v:id}));
   }
   // infection: if the last untagged player leaves, the round is over
   if(infectionMode()&&game.phase==='play'&&game.tagged.size>=ids.length){
@@ -2420,15 +2430,77 @@ const mocapSecs=()=>mocap.times.length?mocap.times[mocap.times.length-1].toFixed
 // walk a gorilla's model but skip hats and the stick so bone/mesh order always matches a clean copy of Playermodel.glb
 function mocapWalk(o,fn,g=P.g){fn(o);for(const c of o.children){if(c===g.hatObj||c===g.stickObj||c===g.cmicObj||(g.shirtSleeves&&g.shirtSleeves.includes(c)))continue;mocapWalk(c,fn,g)}}
 function mocapBonesOf(g){const b=[];mocapWalk(g.model,o=>{if(o.isBone)b.push(o)},g);return b}
+// ---------- MOCAP extras: cosmetics, objects built by the code, leaderboard, held camera ----------
+const mocapCamObj=()=>scene.children.find(o=>o.userData.mocapCam);
+// frozen copy of an object: own materials (so colours don't keep changing) and no game-only userData
+function mocapCopy(o){
+  const c=clone(o);
+  c.traverse(x=>{x.userData={};if(x.material)x.material=Array.isArray(x.material)?x.material.map(m=>m.clone()):x.material.clone();
+    if(!x.matrixAutoUpdate){x.matrix.decompose(x.position,x.quaternion,x.scale);x.matrixAutoUpdate=true}}); // shirt sleeves are placed by matrix; the exporter needs position/rotation/scale
+  return c;
+}
+// everything one gorilla is wearing / holding. i = bone it hangs on (-1 = the body root)
+function mocapGear(g,bones,old){
+  const items=[g.hatObj,g.stickObj,g.cmicObj,g.badgeObj,g.tag,...(g.shirtObjs||[])].filter(o=>o&&o.parent);
+  const key=items.map(o=>o.uuid).join();
+  if(old&&old.key===key)return old;
+  let body=old&&old.body; // body colours are taken when the player first shows up in the take
+  if(!body){body=[];mocapWalk(g.model,o=>{if(o.isMesh)body.push(Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone())},g)}
+  return{key,body,items:items.map(o=>{const c=mocapCopy(o);c.visible=true;return{i:bones.indexOf(o.parent),o:c}})};
+}
+// every visible thing the game built in code (mirror, leaderboard, signs, desk, lanterns, lights...), as it was when recording started
+function mocapWorld(){
+  const w=new THREE.Group();w.name='Game_Objects';
+  for(const o of scene.children){
+    if(!o.visible||o.isLight||o===rig||o===mapGltf.scene||o===menuG||o===kb.g||o===selfMirror||o===LB.g||o.userData.isGorilla||o.userData.mocapCam)continue;
+    w.add(mocapCopy(o));
+  }
+  const inst=[],lines=[];w.traverse(o=>{if(o.isInstancedMesh)inst.push(o);else if(o.isLineSegments)lines.push(o)});
+  inst.forEach(im=>{ // string-light bulbs: one real object each, so Blender shows all of them
+    const g=new THREE.Group(),m=new THREE.Matrix4();g.name='Bulbs';
+    for(let i=0;i<im.count;i++){im.getMatrixAt(i,m);const b=new THREE.Mesh(im.geometry,im.material);m.decompose(b.position,b.quaternion,b.scale);g.add(b)}
+    im.parent.add(g);im.parent.remove(im);
+  });
+  lines.forEach(l=>{ // the light wire: lines don't render in Blender, so make thin rods
+    const p=l.geometry.attributes.position,g=new THREE.Group(),a=new THREE.Vector3(),b=new THREE.Vector3(),up=new THREE.Vector3(0,1,0),
+      geo=new THREE.CylinderGeometry(0.008,0.008,1,5),mat=new THREE.MeshBasicMaterial({color:l.material.color});g.name='Wire';
+    for(let i=0;i+1<p.count;i+=2){a.fromBufferAttribute(p,i);b.fromBufferAttribute(p,i+1);const r=new THREE.Mesh(geo,mat),len=a.distanceTo(b);
+      r.position.copy(a).add(b).multiplyScalar(0.5);r.scale.y=len;r.quaternion.setFromUnitVectors(up,b.sub(a).normalize());g.add(r)}
+    l.parent.add(g);l.parent.remove(l);
+  });
+  if(mirSpec){ // flat panel, same spot and size as the real mirror (built even if you never walked up to it)
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(3,2.2),new THREE.MeshStandardMaterial({color:0xb8c4cc,roughness:0.3}));
+    m.name='Mirror';m.position.set(mirSpec.x,mirSpec.y,mirSpec.z);m.rotation.y=mirSpec.yaw;w.add(m);
+  }
+  return w;
+}
+function mocapBoard(){
+  const g=mocapCopy(LB.g),face=g.children[LB.g.children.indexOf(LB.face)],tx=new THREE.CanvasTexture(mocap.lbCv);
+  tx.colorSpace=THREE.SRGBColorSpace;face.material=new THREE.MeshBasicMaterial({map:tx});g.name='Leaderboard';return g;
+}
+function mocapExtraSample(tt){
+  const n=1+remotes.size; // keep the board with the most players seen during the take
+  if(LB.sig!==mocap.lbSig&&n>=mocap.lbN){const c=mocap.lbCv||(mocap.lbCv=document.createElement('canvas'));c.width=LB.cv.width;c.height=LB.cv.height;lbDraw(c);mocap.lbSig=LB.sig;mocap.lbN=n}
+  const cm=mocapCamObj();if(cm)mocap.cam.push([tt,cm.visible,...cm.position.toArray(),...cm.quaternion.toArray(),...cm.scale.toArray()]);
+}
+function mocapCamera(exScene,tracks,t0){
+  const cm=mocapCamObj();if(!cm||!mocap.cam.some(f=>f[1]))return;
+  const o=mocapCopy(cm);o.visible=true;o.name='Held_Camera';exScene.add(o);
+  const T=mocap.cam.map(f=>Math.max(0,f[0]-t0)),col=(a,b,hide)=>mocap.cam.flatMap(f=>hide&&!f[1]?[0,0,0]:f.slice(a,b));
+  tracks.push(new THREE.VectorKeyframeTrack(o.uuid+'.position',T,col(2,5)),new THREE.QuaternionKeyframeTrack(o.uuid+'.quaternion',T,col(5,9)),new THREE.VectorKeyframeTrack(o.uuid+'.scale',T,col(9,12,true)));
+}
 function mocapStart(){
   if(!isOwner()){mocapSay('Mocap is owner only');return}
   const bones=mocapBonesOf(P.g);
   if(!bones.length){mocapSay('No bones found on the model');return}
-  mocap.rec=true;mocap.bones=bones;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocap.t0=performance.now();mocap.next=mocap.t0;mocapSay('Recording...');
+  mocap.rec=true;mocap.bones=bones;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocap.t0=performance.now();mocap.next=mocap.t0;
+  mocap.gear=null;mocap.lbCv=null;mocap.lbSig=null;mocap.lbN=0;mocap.cam=[];
+  try{mocap.world=mocapWorld()}catch(e){console.warn('mocap world copy failed',e);mocap.world=null}
+  mocapSay('Recording...');
 }
 function mocapStop(){mocap.rec=false;mocapSay(mocap.times.length?'Take saved: '+mocap.times.length+' frames':'Nothing recorded')}
 function mocapToggle(){if(mocap.busy)return;mocap.rec?mocapStop():mocapStart()}
-function mocapClear(){if(mocap.busy)return;mocap.rec=false;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocapSay('Take cleared')}
+function mocapClear(){if(mocap.busy)return;mocap.rec=false;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocap.world=mocap.gear=mocap.lbCv=null;mocap.cam=[];mocapSay('Take cleared')}
 function mocapSample(g,bones){
   const a=new Float32Array((bones.length+1)*10);let k=0;
   const put=o=>{a[k++]=o.position.x;a[k++]=o.position.y;a[k++]=o.position.z;a[k++]=o.quaternion.x;a[k++]=o.quaternion.y;a[k++]=o.quaternion.z;a[k++]=o.quaternion.w;a[k++]=o.scale.x;a[k++]=o.scale.y;a[k++]=o.scale.z};
@@ -2441,11 +2513,12 @@ function mocapTick(){ // runs after stepPlayer/stepVR and stepRemotes, so every 
   mocap.next=Math.max(mocap.next+1000/MOCAP_FPS,now-1000/MOCAP_FPS);
   const tt=(now-mocap.t0)/1000;
   mocap.times.push(tt);mocap.data.push(mocapSample(P.g,mocap.bones));
+  mocap.gear=mocapGear(P.g,mocap.bones,mocap.gear);mocapExtraSample(tt);
   if(mocap.players)remotes.forEach(r=>{
     if(!r.g||!r.g.model)return;
     let e=mocap.rem.get(r);
     if(!e){const bones=mocapBonesOf(r.g);if(!bones.length)return;e={g:r.g,name:r.name||'Monke',bones,times:[],data:[]};mocap.rem.set(r,e)}
-    if(r.name)e.name=r.name;e.times.push(tt);e.data.push(mocapSample(r.g,e.bones));
+    if(r.name)e.name=r.name;e.gear=mocapGear(r.g,e.bones,e.gear);e.times.push(tt);e.data.push(mocapSample(r.g,e.bones));
   });
   if(mocap.times.length>=MOCAP_MAX){mocapStop();mocapSay('Hit the length limit, take stopped')}
 }
@@ -2454,14 +2527,12 @@ function mocapDownload(data,name,mime){
   a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
 }
 // adds one gorilla (fresh copy of Playermodel.glb) + its animation tracks to the export
-function mocapActor(exScene,tracks,g,label,times,data,total,pad,stick){
+function mocapActor(exScene,tracks,gear,label,times,data,total,pad){
   const model=clone(playerGltf.scene),root=new THREE.Group();root.name=label;root.add(model);exScene.add(root);
   const bones=[];model.traverse(o=>{if(o.isBone)bones.push(o)});
   if(bones.length!==data[0].length/10-1)throw new Error('bone count mismatch for '+label);
-  // keep that gorilla's current fur color
-  const live=[];mocapWalk(g.model,o=>{if(o.isMesh)live.push(o)},g);let mi=0;
-  model.traverse(o=>{if(!o.isMesh)return;const l=live[mi++];
-    if(l&&!g.tg&&g.furMats.includes(l.material)){o.material=o.material.clone();o.material.color.copy(l.material.color)}});
+  // body colours as they were in game
+  let mi=0;model.traverse(o=>{if(o.isMesh&&gear.body[mi])o.material=gear.body[mi++]});
   let T=Array.from(times),D=Array.from(data);
   if(pad){ // a player who joined late / left early is shrunk to nothing outside the time they were recorded
     const hide=f=>{const z=new Float32Array(f);z[7]=z[8]=z[9]=0;return z};
@@ -2469,14 +2540,7 @@ function mocapActor(exScene,tracks,g,label,times,data,total,pad,stick){
     const last=T[T.length-1];
     if(total-last>0.002){const z=hide(D[D.length-1]);T.push(last+0.001,total);D.push(z,z)}
   }
-  if(stick&&g.stickObj){ // your Secret Stick rides on the right wrist bone in the exported file
-    const wr=bones.find(b=>['wristr4','n34'].includes(String(b.name||'').toLowerCase().replace(/[^a-z0-9]/g,'')));
-    if(wr){const so=g.stickObj.clone(true);so.name='Secret_Stick';wr.add(so)}
-  }
-  if(g.cmicObj){ // the Mic rides on the right wrist bone too
-    const wr=bones.find(b=>['wristr4','n34'].includes(String(b.name||'').toLowerCase().replace(/[^a-z0-9]/g,'')));
-    if(wr){const mo=g.cmicObj.clone(true);mo.name='Mic';wr.add(mo)}
-  }
+  gear.items.forEach(it=>(it.i<0?root:bones[it.i]).add(clone(it.o))); // hats, shirt, stick, mic, badge, name
   const n=T.length;
   [root,...bones].forEach((o,j)=>{
     const pv=new Float32Array(n*3),qv=new Float32Array(n*4),sv=new Float32Array(n*3);
@@ -2492,27 +2556,28 @@ function mocapExport(){
   if(mocap.rec)mocapStop();
   const n=mocap.times.length;if(n<2){mocapSay('Record something first');return}
   mocap.busy=true;mocapSay('Building file...');
-  // level 0 = everything, 1 = without the map (so a bad piece can't block the whole export)
+  // level 0 = everything, 1 = map but no code-built objects, 2 = players only (so a bad piece can't block the whole export)
   const run=lvl=>setTimeout(()=>{try{
-    const useMap=mocap.map&&lvl<1;
+    const useMap=mocap.map&&lvl<2,useWorld=mocap.map&&lvl<1;
     const exScene=new THREE.Scene(),tracks=[];
     const t0=mocap.times[0],times=mocap.times.map(t=>t-t0),total=times[n-1];
-    mocapActor(exScene,tracks,P.g,'Monke',times,mocap.data,total,false,true);
+    mocapActor(exScene,tracks,mocap.gear,'Monke',times,mocap.data,total,false);
     let others=0;
     if(mocap.players)mocap.rem.forEach(e=>{
       if(e.times.length<2)return;
-      mocapActor(exScene,tracks,e.g,'Player_'+String(e.name||'Monke').replace(/[^\w-]/g,'_'),e.times.map(t=>Math.max(0,t-t0)),e.data,total,true,true);others++;
+      mocapActor(exScene,tracks,e.gear,'Player_'+String(e.name||'Monke').replace(/[^\w-]/g,'_'),e.times.map(t=>Math.max(0,t-t0)),e.data,total,true);others++;
     });
     if(useMap){const m=mapGltf.scene.clone(true);m.name='Map';exScene.add(m)} // same world transform as the live map, so the take lines up with it
+    if(useWorld){if(mocap.world)exScene.add(mocap.world.clone(true));exScene.add(mocapBoard());mocapCamera(exScene,tracks,t0)}
     const clip=new THREE.AnimationClip('Mocap',-1,tracks);
     new GLTFExporter().parse(exScene,res=>{
       const stamp=Date.now()+(useMap?'-map':'')+(others?'-players':'');
       if(MOCAP_BINARY)mocapDownload(res,'webtag-mocap-'+stamp+'.glb','model/gltf-binary');
       else mocapDownload(JSON.stringify(res),'webtag-mocap-'+stamp+'.gltf','model/gltf+json');
-      mocap.busy=false;mocapSay('Exported '+n+' frames'+(others?' + '+others+' player'+(others>1?'s':''):'')+(lvl>=1?' (map skipped)':''));
-    },err=>{console.error(err);if(lvl<1){run(lvl+1);return}mocap.busy=false;mocapSay('Export failed: '+String((err&&err.message)||err).slice(0,40))},
+      mocap.busy=false;mocapSay('Exported '+n+' frames'+(others?' + '+others+' player'+(others>1?'s':''):'')+(mocap.map&&lvl===1?' (some objects skipped)':mocap.map&&lvl>1?' (map skipped)':''));
+    },err=>{console.error(err);if(lvl<2){run(lvl+1);return}mocap.busy=false;mocapSay('Export failed: '+String((err&&err.message)||err).slice(0,40))},
     {binary:MOCAP_BINARY,animations:[clip],trs:true});
-  }catch(e){console.error(e);if(lvl<1){run(lvl+1);return}mocap.busy=false;mocapSay('Export failed: '+String(e.message).slice(0,40))}},30);
+  }catch(e){console.error(e);if(lvl<2){run(lvl+1);return}mocap.busy=false;mocapSay('Export failed: '+String(e.message).slice(0,40))}},30);
   run(0);
 }
 const menuIdsAll=['mic','hear','sfx','turn','mode','cam','cos','names','mocap','chat','close'];
@@ -2946,26 +3011,25 @@ function lbSpeaker(x,cx,cy){ // speaker cone + two sound waves, drawn with canva
   x.strokeStyle='#fff';x.lineWidth=3;x.lineCap='round';
   [9,16].forEach(r=>{x.beginPath();x.arc(cx-2,cy,r,-0.85,0.85);x.stroke()});
 }
-function lbDraw(){
+function lbDraw(out){ // out = a spare canvas for the mocap export: same board, no mute column
   const rows=lbRows();
   const sig=(amBanned()?'BAN':'ok')+(roomCode?'P':pubCode)+'|'+game.mode+'|'+LB.hover+'|'+rows.map(r=>r.name+':'+r.fur+':'+r.it+':'+(r.id&&mutedIds.has(r.id)?1:0)+':'+(r.talk?1:0)).join(',');
-  if(sig===LB.sig)return;LB.sig=sig;
-  const x=LB.cx;x.clearRect(0,0,LB_W,LB_H);
+  if(!out){if(sig===LB.sig)return;LB.sig=sig}
+  const x=out?out.getContext('2d'):LB.cx;x.clearRect(0,0,LB_W,LB_H);
   if(amBanned()){ // banned: red board with BANNED all over it, nothing else
     x.fillStyle='#8a0b0b';x.fillRect(0,0,LB_W,LB_H);
     x.font='bold 40px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';
     for(let by=44,k=0;by<LB_H+40;by+=70,k++){x.fillStyle=k%2?'#ff4a4a':'#ff9a9a';x.fillText('BANNED',LB_W/2+(k%2?-18:18),by,LB_W-24)}
     x.fillStyle='#000000aa';x.fillRect(0,LB_H/2-52,LB_W,104);
     x.fillStyle='#ffffff';x.font='bold 64px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText('BANNED',LB_W/2,LB_H/2+22,LB_W-24);
-    LB.btns=[];LB.tx.needsUpdate=true;return;
+    if(!out)LB.btns=[];LB.tx.needsUpdate=true;return;
   }
   x.fillStyle='#0d4f18';x.fillRect(0,0,LB_W,LB_H);
   x.fillStyle='#ffffff';x.font='22px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';
   x.fillText('ROOM ID: '+(roomCode?'PRIVATE':(pubCode||'...')),24,38,464);
   x.fillText('GAME MODE: '+(game.mode==='tag'?'TAG':'CASUAL'),24,70,464);
   x.fillStyle='#ffd54a';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';
-  x.fillText('PLAYER',24,112);x.fillText('COLOR',236,112);x.textAlign='center';x.fillText('MUTE',424,112);
-  LB.btns=[];
+  x.fillText('PLAYER',24,112);x.fillText('COLOR',236,112);x.textAlign='center';if(!out){x.fillText('MUTE',424,112);LB.btns=[]}
   rows.forEach((r,i)=>{
     const y=LB_Y+i*LB_ROW;
     x.fillStyle='#ffffff18';x.fillRect(16,y,480,40);
@@ -2974,7 +3038,7 @@ function lbDraw(){
     x.fillRect(236,y+5,40,30);
     if(r.talk)lbSpeaker(x,303,y+20); // little speaker icon while this player is talking
     if(r.it){x.fillStyle='#ff6b5e';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('IT',334,y+27)}
-    if(!r.me){ // no mute button on your own row
+    if(!r.me&&!out){ // no mute button on your own row
       const m=mutedIds.has(r.id),b={id:r.id,x:366,y:y+3,w:116,h:34};LB.btns.push(b);
       x.fillStyle=m?'#d9534f':'#d6dbc7';x.fillRect(b.x,b.y,b.w,b.h);
       if(LB.btns.length-1===LB.hover){x.strokeStyle='#ffd54a';x.lineWidth=5;x.strokeRect(b.x+2,b.y+2,b.w-4,b.h-4)}
@@ -3048,7 +3112,7 @@ const cv2=r2.domElement;
 const prev=document.createElement('canvas');prev.width=960;prev.height=540;const pc=prev.getContext('2d');
 const tex=new THREE.CanvasTexture(prev);tex.minFilter=THREE.LinearFilter;tex.generateMipmaps=false;tex.colorSpace=THREE.SRGBColorSpace;
 tex.flipY=false; // the model's screen UVs use the glTF convention (top of the image = v 0)
-const cm=new THREE.Group();cm.scale.setScalar(CS);cm.visible=false;scene.add(cm);
+const cm=new THREE.Group();cm.scale.setScalar(CS);cm.visible=false;cm.userData.mocapCam=true;scene.add(cm);
 
 // ---- camera model: embedded GLB (nodes: Body, Handle_L/R, Screen, InfoBar, Button_PHOTO/REC/MODE/FLIP/FOV-/FOV+) ----
 const LENS_Y=.002,LENS_Z=-.12,SELFIE_Z=.04; // where the in-game camera sits relative to the model (lens is on the back, screen on the front)
