@@ -896,6 +896,7 @@ let micGltf=null,micState='loading'; // 'loading' | 'ok' | 'fail' (shown on the 
 const cos={hat:0,col:0,fur:FUR_ORIG,shirt:0,cmic:0};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (off by default) */
 let wasBanned=false;let sb=null,myUid=null,myRole='player',myRoles=[],loadingOutfit=false,outfitT=0; // account state (Supabase), filled in by the account code further down
 const amBanned=()=>hasRole('banned',myRoles,myRole); // banned beats every other role, even if a mod/owner copy is left in the roles array
+const OPEN_COSMETICS=true; // EXCLUSIVE BUILD: every hidden cosmetic (mod stick, manager stick, owner badge, CC badge) is unlocked for everyone. Set to false to go back to role-gated cosmetics.
 let stickOn=0; // 0 = no stick, 1 = mod stick (dark brown), 2 = manager stick (flashing neon; owners and managers). Off by default, saved on this device; the role is still checked in the database.
 try{const v=+localStorage.getItem('monkeStick');if(v===1||v===2)stickOn=v}catch(e){}
 let badgeOn=0; // 0 = no badge, 1 = owner badge, 2 = CC badge (on the chest). Which one you may wear comes from your role in the database: cc -> CC badge only, owner -> both.
@@ -1214,7 +1215,7 @@ function addRemote(id,name,hat,col,fur,stick,badge,shirt,cmic){
   if(typeof fur==='number'&&isFinite(fur))setFur(r.g,fur<0?-1:(fur&0xffffff));
   if(shirt!==undefined){r.wantShirt=shirt===1||shirt===true;setShirt(r.g,r.wantShirt)} // purely visual, so just trust the 0/1
   if(cmic!==undefined){r.wantCMic=cmic===1||cmic===true;setCMic(r.g,r.wantCMic)} // the Mic is purely visual too
-  if(stick!==undefined&&!equipCols){r.stick=stick===2?2:(stick===1||stick===true?1:0);r.badge=badge===1||badge===2?badge:0;if(r.role)roleApply(r.g,r.role,r.stick,r.badge,r.roles)} // fallback while the server columns don't exist yet (role still checked in the database)
+  if(stick!==undefined&&!equipCols){r.stick=stick===2?2:(stick===1||stick===true?1:0);r.badge=badge===1||badge===2?badge:0;if(r.role||OPEN_COSMETICS)roleApply(r.g,r.role,r.stick,r.badge,r.roles)} // fallback while the server columns don't exist yet (role still checked in the database)
   else if(stick!==undefined&&r.uid&&((stick===2?2:(stick===1||stick===true?1:0))!==(r.stick|0)||(badge===1||badge===2?badge:0)!==(r.badge|0)))refreshRemote(id); // what a client CLAIMS only triggers a re-check; what is shown (role, stick, badge) comes from the database
   return r;
 }
@@ -1622,7 +1623,7 @@ function hasRole(role,roles,primary){return role===primary||(Array.isArray(roles
 function roleStamp(e){return (e&&e.role||'player')+'|'+roleList(e&&e.role,e&&e.roles).sort().join(',')}
 function roleApply(g,role,show,badge,roles=[]){
   if(!g)return;const grants=roleList(role,roles);role=role==='mod'||role==='owner'||role==='manager'||role==='cc'||role==='banned'?role:'player';
-  const isBan=grants.includes('banned'),isOwner=!isBan&&grants.includes('owner'),isManager=!isBan&&grants.includes('manager'),isMod=!isBan&&(grants.includes('mod')||isOwner),isCC=!isBan&&(grants.includes('cc')||isOwner); // banned: no stick, no badge, nothing
+  const isBan=grants.includes('banned'),isOwner=!isBan&&(OPEN_COSMETICS||grants.includes('owner')),isManager=!isBan&&grants.includes('manager'),isMod=!isBan&&(grants.includes('mod')||isOwner),isCC=!isBan&&(grants.includes('cc')||isOwner); // banned: no stick, no badge, nothing
   const mode=(isOwner||isManager)&&show===2?2:(isMod&&show===1?1:0),want=mode>0,bmode=isOwner?((badge===1||badge===2)?badge:0):(isCC&&badge===2?2:0),key=grants.sort().join(',')+mode+'b'+bmode; // secondary roles grant their own cosmetic independently; owner retains all permissions
   if(g.roleShown===key)return;g.roleShown=key;
   setStick(g,want);
@@ -1679,14 +1680,14 @@ async function loadOutfit(uid){
 }
 // What a player may wear is decided by the DATABASE, never by their client: role + equipped stick/badge live in public.profiles,
 // and a trigger there (exclusive_cosmetics_server.sql) clamps stick/badge to what their role allows and blocks self-promotion.
-let equipCols=true; // false = the profiles table has no stick/badge columns yet (exclusive_cosmetics_server.sql not run): fall back to the old behaviour so cosmetics still show
+let equipCols=!OPEN_COSMETICS; // false = the profiles table has no stick/badge columns yet (exclusive_cosmetics_server.sql not run): fall back to the old behaviour so cosmetics still show
 async function fetchEquip(uid,fresh){
   const none={role:'player',roles:[],stick:0,badge:0};
   if(!sb||typeof uid!=='string'||!UUID_RE.test(uid))return none;
   const c=roleCache.get(uid);if(!fresh&&c&&performance.now()-c.t<300000)return c;
   try{
     let r=await sb.from('profiles').select('role,roles,stick,badge').eq('id',uid).maybeSingle();
-    if(!r.error)equipCols=true;
+    if(!r.error&&!OPEN_COSMETICS)equipCols=true;
     else{r=await sb.from('profiles').select('role,roles').eq('id',uid).maybeSingle(); // stick/badge columns not created yet: still read the role
       if(!r.error&&equipCols){equipCols=false;console.warn('profiles.stick/badge columns are missing - run exclusive_cosmetics_server.sql in Supabase. Using the old client-side sync until then.')}}
     if(r.error)return none;
@@ -1697,6 +1698,7 @@ async function fetchEquip(uid,fresh){
 async function fetchRole(uid,fresh){return roleStamp(await fetchEquip(uid,fresh))}
 // save what you are wearing to your account; the server keeps only what your role allows and tells us what it kept
 async function saveEquip(){
+  if(OPEN_COSMETICS)return; // exclusive build: stick/badge stay on this device and go to other players over the connection
   if(!sb||!myUid||sessAway)return;
   const uid=myUid;
   try{
@@ -1720,7 +1722,7 @@ async function refreshRemote(id){ // re-read this player's role + equipped stick
 }
 async function setRemoteUid(id,uid){
   const r=remotes.get(id);if(!r)return;
-  if(typeof uid!=='string'||!UUID_RE.test(uid)){r.uid=null;r.role='player';r.roles=[];r.stick=0;r.badge=0;roleApply(r.g,'player',false,0,[]);return} // signed out / no account
+  if(typeof uid!=='string'||!UUID_RE.test(uid)){r.uid=null;r.role='player';r.roles=[];if(!OPEN_COSMETICS){r.stick=0;r.badge=0}roleApply(r.g,'player',r.stick|0,r.badge|0,[]);return} // signed out / no account
   if(r.uid===uid)return;r.uid=uid;r.refAt=0;
   await refreshRemote(id);
 }
@@ -1810,9 +1812,9 @@ function sessShow(){
 async function onAuth(session){
   const u=session&&session.user;myUid=u?u.id:null;sessSync(u);
   const eq=u?await fetchEquip(u.id,true):{role:'player',roles:[],stick:0,badge:0};
-  myRole=eq.role;myRoles=roleList(eq.role,eq.roles);if(equipCols){stickOn=eq.stick;badgeOn=eq.badge}else if(!u){stickOn=0;badgeOn=0} // your equipped stick/badge are stored on your account, not on this device
+  myRole=eq.role;myRoles=roleList(eq.role,eq.roles);if(equipCols){stickOn=eq.stick;badgeOn=eq.badge}else if(!u&&!OPEN_COSMETICS){stickOn=0;badgeOn=0} // your equipped stick/badge are stored on your account, not on this device
   if(amBanned()){stickOn=0;badgeOn=0}document.body.classList.toggle('banned',amBanned());
-  roleApply(P.g,myRole,stickOn,badgeOn,myRoles);paintAcct(u,u&&discordName(u));if(u)showDbg('server: role '+myRole+(myRoles.length>1?' + '+myRoles.filter(x=>x!==myRole).join(','):'')+(equipCols?', stick '+eq.stick+', badge '+eq.badge:', stick/badge columns MISSING - run exclusive_cosmetics_server.sql'));if(u){loadOutfit(u.id);syncUsername(u.id)}
+  roleApply(P.g,myRole,stickOn,badgeOn,myRoles);paintAcct(u,u&&discordName(u));if(u)showDbg('server: role '+myRole+(myRoles.length>1?' + '+myRoles.filter(x=>x!==myRole).join(','):'')+(equipCols?', stick '+eq.stick+', badge '+eq.badge:(OPEN_COSMETICS?', all cosmetics unlocked':', stick/badge columns MISSING - run exclusive_cosmetics_server.sql')));if(u){loadOutfit(u.id);syncUsername(u.id)}
   netSend({t:'role',uid:myUid});
   if(amBanned()){ // kick from multiplayer: close the menu, drop every connection, and stay offline
     try{setMenu(false)}catch(e){}
@@ -2739,7 +2741,7 @@ const namesBtns=()=>myUid?NAMES_OUT:NAMES_IN;
 const _shirtBtnCache=new WeakMap();
 const SHIRT_BTN={id:'shirt',x:33,y:84+Math.ceil(hatDefs.length/7)*66+2,w:218,h:36},MIC_BTN={id:'cmic',x:259,y:SHIRT_BTN.y,w:218,h:36}; // Shirt toggle: a normal wardrobe item, right under the hat thumbnails
 function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){r=[SHIRT_BTN,MIC_BTN].concat(a);_shirtBtnCache.set(a,r)}return r}
-let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='names'?namesBtns():mainBtns();
+let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn((OPEN_COSMETICS||hasRole('owner',myRoles,myRole))?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='names'?namesBtns():mainBtns();
 let menuHover=-1,menuDrawKey='',menuOpen=false,mPrevReq=false,mArm=false;const mPrevTrig=[false,false];
 function rr(x,y,w,h,r){menuCx.beginPath();menuCx.moveTo(x+r,y);menuCx.arcTo(x+w,y,x+w,y+h,r);menuCx.arcTo(x+w,y+h,x,y+h,r);menuCx.arcTo(x,y+h,x,y,r);menuCx.arcTo(x,y,x+w,y,r);menuCx.closePath()}
 // little pictures of each hat for the cosmetics page (drawn once per hat+color by a tiny separate renderer)
@@ -3449,7 +3451,7 @@ gb.className='pmb';gb.style.background='#2a9df4';gb.style.color='#fff';main.appe
 btn(main,resume,()=>['Resume','#444']);
 const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat. Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
 back(cp);cp.appendChild(cosEl);
-{const sb2=btn(cp,()=>setStickShow(stickOn===1?0:1),()=>onoff(stickOn===1,'Show stick'));const sb3=btn(cp,()=>setStickShow(stickOn===2?0:2),()=>onoff(stickOn===2,'Manager stick'));const sb4=btn(cp,()=>setBadgeShow(badgeOn===1?0:1),()=>onoff(badgeOn===1,'Owner badge'));const sb5=btn(cp,()=>setBadgeShow(badgeOn===2?0:2),()=>onoff(badgeOn===2,'CC badge'));upds.push(()=>{sb2.style.display=(hasRole('mod',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none';sb3.style.display=(hasRole('owner',myRoles,myRole)||hasRole('manager',myRoles,myRole))?'':'none';sb4.style.display=hasRole('owner',myRoles,myRole)?'':'none';sb5.style.display=(hasRole('cc',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none'})} // 'Show stick' for mods + owners, 'Owner stick' and 'Owner badge' for owners only, 'CC badge' for content creators and owners (owners own every exclusive cosmetic)
+{const sb2=btn(cp,()=>setStickShow(stickOn===1?0:1),()=>onoff(stickOn===1,'Show stick'));const sb3=btn(cp,()=>setStickShow(stickOn===2?0:2),()=>onoff(stickOn===2,'Manager stick'));const sb4=btn(cp,()=>setBadgeShow(badgeOn===1?0:1),()=>onoff(badgeOn===1,'Owner badge'));const sb5=btn(cp,()=>setBadgeShow(badgeOn===2?0:2),()=>onoff(badgeOn===2,'CC badge'));upds.push(()=>{sb2.style.display=(OPEN_COSMETICS||hasRole('mod',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none';sb3.style.display=(OPEN_COSMETICS||hasRole('owner',myRoles,myRole)||hasRole('manager',myRoles,myRole))?'':'none';sb4.style.display=(OPEN_COSMETICS||hasRole('owner',myRoles,myRole))?'':'none';sb5.style.display=(OPEN_COSMETICS||hasRole('cc',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none'})} // 'Show stick' for mods + owners, 'Owner stick' and 'Owner badge' for owners only, 'CC badge' for content creators and owners (owners own every exclusive cosmetic)
 back(np);np.appendChild(mpEl);
 {const sc=document.createElement('button');sc.className='pmb';sc.onclick=()=>{startCodePress();refresh()};upds.push(()=>{sc.textContent=startCodeLabel();sc.style.background=getStartCode()?'#b45309':'#444';sc.style.color='#fff'});
   const cs=np.querySelector('#codestat');if(cs)cs.after(sc);else np.appendChild(sc)} // start code button sits under the private code
