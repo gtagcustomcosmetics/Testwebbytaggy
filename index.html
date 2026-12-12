@@ -1,5 +1,64 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<html lang="en"><head><meta charset="utf-8"><script>
+/* Web Tag load-error popup: shows a message if anything fails while the game is loading */
+(function(){
+  var box=null;
+  function isLoading(){return !document.body||document.body.classList.contains('loading')}
+  function build(){
+    if(box)return box;
+    box=document.createElement('div');
+    box.style.cssText='position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;background:#7a0000;color:#fff;font:14px/1.35 system-ui,sans-serif;padding:12px 14px;border-radius:10px;box-shadow:0 4px 20px #000a;max-height:70vh;overflow:auto;white-space:pre-wrap;word-break:break-word';
+    var b=document.createElement('button');b.textContent='Close';
+    b.style.cssText='float:right;margin-left:10px;padding:4px 10px;border:0;border-radius:6px;background:#fff;color:#7a0000;font-weight:bold';
+    b.onclick=function(){box.style.display='none'};
+    var t=document.createElement('div');t.id='wtErrText';
+    box.appendChild(b);box.appendChild(t);
+    document.body.appendChild(box);
+    return box;
+  }
+  function show(title,detail){
+    if(!isLoading())return; /* only during loading, so in-game hiccups never pop up */
+    var go=function(){
+      var bx=build();bx.style.display='block';
+      var t=document.getElementById('wtErrText');
+      t.textContent=(t.textContent?t.textContent+'\n\n':'')+title+(detail?'\n'+detail:'');
+    };
+    if(document.body)go();else document.addEventListener('DOMContentLoaded',go);
+  }
+  window.addEventListener('error',function(e){
+    var t=e.target;
+    if(t&&t!==window&&(t.src||t.href)){
+      var u=t.src||t.href;
+      if(/fonts\.(googleapis|gstatic)\.com/.test(u))return; /* font CDN is optional */
+      show('A file failed to load:',u);return;
+    }
+    show('Error: '+(e.message||'unknown'),(e.filename||'')+(e.lineno?(':'+e.lineno):''));
+  },true);
+  window.addEventListener('unhandledrejection',function(e){
+    var r=e.reason;
+    show('Error: '+((r&&r.message)||r||'unknown'),((r&&r.stack)||'').slice(0,300));
+  });
+  /* watchdog: if still on the loading screen after 20s, test what is reachable and report it */
+  setTimeout(async function(){
+    if(!isLoading())return;
+    var out=['Still loading after 20 seconds. Checks:'];
+    var files=['Empty_Rolling_Plain.glb','Playermodel.glb'];
+    for(var i=0;i<files.length;i++){
+      try{var r=await fetch(files[i],{method:'HEAD',cache:'no-store'});out.push(files[i]+': '+(r.ok?'OK':'HTTP '+r.status))}
+      catch(err){out.push(files[i]+': could not fetch')}
+    }
+    var cdns=['https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js','https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.3/build/index.module.js'];
+    for(var j=0;j<cdns.length;j++){
+      try{await fetch(cdns[j],{mode:'no-cors',cache:'no-store'});out.push('CDN '+cdns[j].split('/npm/')[1].split('/')[0]+': reachable')}
+      catch(err){out.push('CDN '+cdns[j].split('/npm/')[1].split('/')[0]+': BLOCKED or failed')}
+    }
+    out.push('PeerJS: '+(window.Peer?'loaded':'not loaded'));
+    out.push('Supabase: '+(window.supabase?'loaded':'not loaded'));
+    show(out.join('\n'),'');
+  },20000);
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#000000">
 <title>Web Tag</title>
@@ -94,7 +153,7 @@ import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 
 // Load the Web Tag font before drawing canvas-based UI text.
-try { await document.fonts.load('16px "Press Start 2P"'); await document.fonts.load('16px Pixelify'); await document.fonts.load('16px WebTag'); } catch (fontError) { console.warn('Web Tag font failed to load; using fallback font.', fontError); }
+try { await Promise.race([Promise.all([document.fonts.load('16px "Press Start 2P"'),document.fonts.load('16px Pixelify'),document.fonts.load('16px WebTag')]),new Promise(r=>setTimeout(r,4000))]); } catch (fontError) { console.warn('Web Tag font failed to load; using fallback font.', fontError); }
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
 
