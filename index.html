@@ -2611,9 +2611,109 @@ function mocapBoard(){
   const g=mocapCopy(LB.g),face=g.children[LB.g.children.indexOf(LB.face)],tx=new THREE.CanvasTexture(mocap.lbCv);
   tx.colorSpace=THREE.SRGBColorSpace;face.material=new THREE.MeshBasicMaterial({map:tx});g.name='Leaderboard';return g;
 }
+// lit mics on the exported board: one small panel per row per colour, shown/hidden by animation
+function mocapMics(board,tracks,t0){
+  const face=board.children[LB.g.children.indexOf(LB.face)];
+  const T=mocap.talk.map(f=>Math.max(0,f[0]-t0)),k=LB_BW/LB_W;
+  const texs=[MIC_LIT,MIC_LIT2].map(col=>{const c=document.createElement('canvas');c.width=32;c.height=36;const x=c.getContext('2d');
+    x.fillStyle='#24602e';x.fillRect(0,0,32,36);lbMic(x,16,18,col);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t});
+  (mocap.lbIds||[]).forEach((id,i)=>{
+    texs.forEach((map,ph)=>{
+      const on=mocap.talk.map(f=>f[1]===ph&&f[2].includes(id));if(!on.includes(true))return;
+      const m=new THREE.Mesh(new THREE.PlaneGeometry(32*k,36*k),new THREE.MeshBasicMaterial({map}));m.name='Mic_'+i+'_'+ph;
+      m.position.set((303-LB_W/2)*k,(LB_H/2-(LB_Y+i*LB_ROW+20))*k,0.002);m.scale.setScalar(on[0]?1:0);face.add(m);
+      tracks.push(new THREE.VectorKeyframeTrack(m.uuid+'.scale',T,on.flatMap(v=>v?[1,1,1]:[0,0,0]),THREE.InterpolateDiscrete));
+    });
+  });
+}
+// the game's lights. glTF has no sky light, so the sky/ground fill is approximated with six soft suns
+function mocapLights(exScene){
+  const add=(name,color,power,dir)=>{
+    const l=new THREE.DirectionalLight(color,power*683);l.name=name; // 683: Blender divides by this on import
+    l.position.copy(dir);l.lookAt(0,0,0);l.target.position.set(0,0,-1);l.add(l.target);exScene.add(l);
+  };
+  const hemi=scene.children.find(o=>o.isHemisphereLight);
+  add('WebTag_Sun',sun.color.clone(),sun.intensity,sun.position.clone());
+  if(!hemi)return;
+  const mid=hemi.color.clone().lerp(hemi.groundColor,0.5),p=hemi.intensity;
+  add('WebTag_Sky',hemi.color.clone(),p,new THREE.Vector3(0,100,0));
+  add('WebTag_Ground',hemi.groundColor.clone(),p,new THREE.Vector3(0,-100,0));
+  [[1,0],[-1,0],[0,1],[0,-1]].forEach(([a,b],i)=>add('WebTag_Side'+i,mid.clone(),p,new THREE.Vector3(a*100,0,b*100)));
+}
+// Blender script that makes the render match the game exactly (sky light, background, colours)
+const MOCAP_PY=String.raw`import bpy, math
+from mathutils import Vector
+
+def lin(h):
+    def f(c):
+        c /= 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    return tuple(f((h >> s) & 255) for s in (16, 8, 0))
+
+SKY, GROUND, BACKGROUND = lin(0xffffff), lin(0x6a8a4a), lin(0x9fd3f5)
+HEMI, SUN = 1.2, 2.2
+scene = bpy.context.scene
+
+for o in list(bpy.data.objects):
+    if o.type == 'LIGHT' and (o.name.startswith('WebTag_') or o.name == 'Light'):
+        bpy.data.objects.remove(o, do_unlink=True)
+
+data = bpy.data.lights.new('WebTag_Sun', 'SUN')
+data.energy = SUN
+data.color = (1, 1, 1)
+data.use_shadow = False
+sun = bpy.data.objects.new('WebTag_Sun', data)
+scene.collection.objects.link(sun)
+sun.rotation_euler = Vector((50, -30, 100)).to_track_quat('Z', 'Y').to_euler()
+
+world = bpy.data.worlds.new('WebTag_World')
+scene.world = world
+world.use_nodes = True
+nt = world.node_tree
+nt.nodes.clear()
+N = nt.nodes.new
+
+def math_node(op, a, b):
+    n = N('ShaderNodeMath')
+    n.operation = op
+    for i, v in enumerate((a, b)):
+        if isinstance(v, (int, float)):
+            n.inputs[i].default_value = v
+        else:
+            nt.links.new(v, n.inputs[i])
+    return n.outputs[0]
+
+coord = N('ShaderNodeTexCoord')
+xyz = N('ShaderNodeSeparateXYZ')
+nt.links.new(coord.outputs['Generated'], xyz.inputs[0])
+rgb = N('ShaderNodeCombineColor')
+for i in range(3):
+    base = HEMI * (SKY[i] + GROUND[i]) / (2 * math.pi)
+    slope = HEMI * (SKY[i] - GROUND[i]) * 3 / (4 * math.pi)
+    nt.links.new(math_node('ADD', math_node('MULTIPLY', xyz.outputs['Z'], slope), base), rgb.inputs[i])
+
+light_bg = N('ShaderNodeBackground')
+nt.links.new(rgb.outputs[0], light_bg.inputs['Color'])
+sky_bg = N('ShaderNodeBackground')
+sky_bg.inputs['Color'].default_value = (*BACKGROUND, 1)
+path = N('ShaderNodeLightPath')
+mix = N('ShaderNodeMixShader')
+nt.links.new(path.outputs['Is Camera Ray'], mix.inputs['Fac'])
+nt.links.new(light_bg.outputs[0], mix.inputs[1])
+nt.links.new(sky_bg.outputs[0], mix.inputs[2])
+out = N('ShaderNodeOutputWorld')
+nt.links.new(mix.outputs[0], out.inputs['Surface'])
+
+scene.view_settings.view_transform = 'Standard'
+scene.view_settings.look = 'None'
+scene.view_settings.exposure = 0
+scene.view_settings.gamma = 1
+print('WEB TAG lighting applied')
+`;
 function mocapExtraSample(tt){
   const n=1+remotes.size; // keep the board with the most players seen during the take
-  if(LB.sig!==mocap.lbSig&&n>=mocap.lbN){const c=mocap.lbCv||(mocap.lbCv=document.createElement('canvas'));c.width=LB.cv.width;c.height=LB.cv.height;lbDraw(c);mocap.lbSig=LB.sig;mocap.lbN=n}
+  if(LB.sig!==mocap.lbSig&&n>=mocap.lbN){const c=mocap.lbCv||(mocap.lbCv=document.createElement('canvas'));c.width=LB.cv.width;c.height=LB.cv.height;lbDraw(c);mocap.lbSig=LB.sig;mocap.lbN=n;mocap.lbIds=lbRows().map(r=>r.id)}
+  mocap.talk.push([tt,micPhase(),lbRows().filter(r=>r.talk).map(r=>r.id)]);
   const cm=mocapCamObj();if(cm)mocap.cam.push([tt,cm.visible,...cm.position.toArray(),...cm.quaternion.toArray(),...cm.scale.toArray()]);
 }
 function mocapCamera(exScene,tracks,t0){
@@ -2627,7 +2727,7 @@ function mocapStart(){
   const bones=mocapBonesOf(P.g);
   if(!bones.length){mocapSay('No bones found on the model');return}
   mocap.rec=true;mocap.bones=bones;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocap.t0=performance.now();mocap.next=mocap.t0;
-  mocap.gear=null;mocap.lbCv=null;mocap.lbSig=null;mocap.lbN=0;mocap.cam=[];
+  mocap.gear=null;mocap.lbCv=null;mocap.lbSig=null;mocap.lbN=0;mocap.cam=[];mocap.talk=[];mocap.lbIds=[];
   try{mocap.world=mocapWorld()}catch(e){console.warn('mocap world copy failed',e);mocap.world=null}
   mocapSay('Recording...');
 }
@@ -2701,12 +2801,14 @@ function mocapExport(){
       mocapActor(exScene,tracks,e.gear,'Player_'+String(e.name||'Monke').replace(/[^\w-]/g,'_'),e.times.map(t=>Math.max(0,t-t0)),e.data,total,true);others++;
     });
     if(useMap){const m=mapGltf.scene.clone(true);m.name='Map';exScene.add(m)} // same world transform as the live map, so the take lines up with it
-    if(useWorld){if(mocap.world)exScene.add(mocap.world.clone(true));exScene.add(mocapBoard());mocapCamera(exScene,tracks,t0)}
+    if(useWorld){if(mocap.world)exScene.add(mocap.world.clone(true));const board=mocapBoard();exScene.add(board);mocapMics(board,tracks,t0);mocapCamera(exScene,tracks,t0)}
+    mocapLights(exScene);
     const clip=new THREE.AnimationClip('Mocap',-1,tracks);
     new GLTFExporter().parse(exScene,res=>{
       const stamp=Date.now()+(useMap?'-map':'')+(others?'-players':'');
       if(MOCAP_BINARY)mocapDownload(res,'webtag-mocap-'+stamp+'.glb','model/gltf-binary');
       else mocapDownload(JSON.stringify(res),'webtag-mocap-'+stamp+'.gltf','model/gltf+json');
+      setTimeout(()=>mocapDownload(MOCAP_PY,'webtag-lighting.py','text/x-python'),800);
       mocap.busy=false;mocapSay('Exported '+n+' frames'+(others?' + '+others+' player'+(others>1?'s':''):'')+(mocap.map&&lvl===1?' (some objects skipped)':mocap.map&&lvl>1?' (map skipped)':''));
     },err=>{console.error(err);if(lvl<2){run(lvl+1);return}mocap.busy=false;mocapSay('Export failed: '+String((err&&err.message)||err).slice(0,40))},
     {binary:MOCAP_BINARY,animations:[clip],trs:true});
@@ -3144,9 +3246,17 @@ function lbSpeaker(x,cx,cy){ // speaker cone + two sound waves, drawn with canva
   x.strokeStyle='#fff';x.lineWidth=3;x.lineCap='round';
   [9,16].forEach(r=>{x.beginPath();x.arc(cx-2,cy,r,-0.85,0.85);x.stroke()});
 }
+function lbMic(x,cx,cy,col){ // microphone: capsule, holder, stem and base
+  x.fillStyle=col;x.strokeStyle=col;x.lineWidth=3;x.lineCap='round';
+  x.beginPath();x.arc(cx,cy-9,6,Math.PI,0);x.lineTo(cx+6,cy-1);x.arc(cx,cy-1,6,0,Math.PI);x.closePath();x.fill();
+  x.beginPath();x.arc(cx,cy-1,10,0,Math.PI);x.stroke();
+  x.beginPath();x.moveTo(cx,cy+9);x.lineTo(cx,cy+14);x.moveTo(cx-7,cy+14);x.lineTo(cx+7,cy+14);x.stroke();
+}
+const MIC_IDLE='#7f9c85',MIC_LIT='#39ff6a',MIC_LIT2='#ffffff',MIC_FLASH_MS=180;
+const micPhase=()=>Math.floor(performance.now()/MIC_FLASH_MS)%2;
 function lbDraw(out){ // out = a spare canvas for the mocap export: same board, no mute column
   const rows=lbRows();
-  const sig=(amBanned()?'BAN':'ok')+(roomCode?'P':pubCode)+'|'+game.mode+'|'+LB.hover+'|'+rows.map(r=>r.name+':'+r.fur+':'+r.it+':'+(r.id&&mutedIds.has(r.id)?1:0)+':'+(r.talk?1:0)).join(',');
+  const sig=(amBanned()?'BAN':'ok')+(roomCode?'P':pubCode)+'|'+game.mode+'|'+LB.hover+'|'+rows.map(r=>r.name+':'+r.fur+':'+r.it+':'+(r.id&&mutedIds.has(r.id)?1:0)+':'+(r.talk?1+micPhase():0)).join(',');
   if(!out){if(sig===LB.sig)return;LB.sig=sig}
   const x=out?out.getContext('2d'):LB.cx;x.clearRect(0,0,LB_W,LB_H);
   if(amBanned()){ // banned: red board with BANNED all over it, nothing else
@@ -3169,7 +3279,7 @@ function lbDraw(out){ // out = a spare canvas for the mocap export: same board, 
     x.textAlign='left';x.fillStyle='#fff';x.font='22px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(r.name,24,y+27,200);
     if(r.fur<0){const gr=x.createLinearGradient(236,0,278,0);['red','yellow','lime','cyan','blue','magenta'].forEach((c,j)=>gr.addColorStop(j/5,c));x.fillStyle=gr}else x.fillStyle=lbFur(r.fur);
     x.fillRect(236,y+5,40,30);
-    if(r.talk)lbSpeaker(x,303,y+20); // little speaker icon while this player is talking
+    lbMic(x,303,y+20,r.talk&&!out?(micPhase()?MIC_LIT2:MIC_LIT):MIC_IDLE); // flashes only while this player is talking
     if(r.it){x.fillStyle='#ff6b5e';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('IT',334,y+27)}
     if(!r.me&&!out){ // no mute button on your own row
       const m=mutedIds.has(r.id),b={id:r.id,x:366,y:y+3,w:116,h:34};LB.btns.push(b);
