@@ -2577,9 +2577,10 @@ function mocapGear(g,bones,old){
   const items=[g.hatObj,g.stickObj,g.cmicObj,g.badgeObj,g.tag,...(g.shirtObjs||[])].filter(o=>o&&o.parent);
   const key=items.map(o=>o.uuid).join();
   if(old&&old.key===key)return old;
+  const bodyMap=(old&&old.bodyMap)||new Map(),anim=(old&&old.anim)||new Map(); // for colours that change during the take
   let body=old&&old.body; // body colours are taken when the player first shows up in the take
-  if(!body){body=[];mocapWalk(g.model,o=>{if(o.isMesh)body.push(Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone())},g)}
-  return{key,body,items:items.map(o=>{const c=mocapCopy(o);c.visible=true;return{i:bones.indexOf(o.parent),o:c}})};
+  if(!body){body=[];mocapWalk(g.model,o=>{if(o.isMesh){const c=Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone();body.push(c);bodyMap.set(o,c)}},g)}
+  return{key,body,bodyMap,anim,items:items.map(o=>{const c=mocapCopy(o);c.visible=true;return{i:bones.indexOf(o.parent),o:c,src:o}})};
 }
 // every visible thing the game built in code (mirror, leaderboard, signs, desk, lanterns, lights...), as it was when recording started
 function mocapWorld(){
@@ -2762,6 +2763,81 @@ function mocapHeadCam(exScene,tracks,times){
   const tr=tracks.find(t=>t.name===head.uuid+'.scale');if(tr)for(let i=0;i<tr.values.length;i++)tr.values[i]*=0.0001;
   head.scale.multiplyScalar(0.0001);
 }
+// remembers every colour change (rainbow fur, tagged red, flashing stick) on one gorilla
+function mocapColors(gear,tt){
+  const list=x=>Array.isArray(x)?x:[x],r=v=>Math.round(v*1e4)/1e4;
+  const note=(live,exp)=>{
+    if(!live||!exp||!live.color)return;
+    const e=live.emissive,v=[r(live.color.r),r(live.color.g),r(live.color.b),live.map?1:0,e?r(e.r):0,e?r(e.g):0,e?r(e.b):0];
+    let a=gear.anim.get(exp);
+    if(!a){gear.anim.set(exp,{k:[[tt,...v]],v:String(v),last:tt,map:live.map});return}
+    if(live.map)a.map=live.map;
+    if(String(v)!==a.v){const prev=a.k[a.k.length-1];if(prev[0]<a.last)a.k.push([a.last,...prev.slice(1)]);a.k.push([tt,...v]);a.v=String(v)}
+    a.last=tt;
+  };
+  gear.bodyMap.forEach((exp,mesh)=>{const x=list(exp);list(mesh.material).forEach((m,i)=>note(m,x[i]))});
+  gear.items.forEach(it=>{const a=[],b=[];it.src.traverse(o=>{if(o.material)a.push(...list(o.material))});it.o.traverse(o=>{if(o.material)b.push(...list(o.material))});a.forEach((m,i)=>note(m,b[i]))});
+}
+// names the materials that change colour and returns their keyframes for the Blender script
+function mocapColorData(gears,t0,id){
+  const out={};let n=0;
+  gears.forEach(g=>g.anim.forEach((a,exp)=>{
+    if(a.k.length<2)return;
+    exp.name='WebTag_'+id+'_'+(n++);if(a.map)exp.map=a.map;
+    out[exp.name]=a.k.map(k=>[Math.round(Math.max(0,k[0]-t0)*1e4)/1e4,...k.slice(1)]);
+  }));
+  return out;
+}
+const MOCAP_PY_COLORS=String.raw`
+def animate(name, keys):
+    mat = bpy.data.materials.get(name)
+    if not mat or not mat.use_nodes:
+        print('Missing material', name)
+        return
+    nt = mat.node_tree
+    shader = next((n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+    target = shader.inputs['Base Color'] if shader else None
+    if target is None:
+        other = next((n for n in nt.nodes if n.type in ('EMISSION', 'BACKGROUND')), None)
+        if other is None:
+            return
+        target = other.inputs['Color']
+    tex = next((n for n in nt.nodes if n.type == 'TEX_IMAGE'), None)
+    rgb = nt.nodes.new('ShaderNodeRGB')
+    mix = None
+    if tex:
+        mix = nt.nodes.new('ShaderNodeMix')
+        mix.data_type = 'RGBA'
+        mix.blend_type = 'MULTIPLY'
+        nt.links.new(rgb.outputs[0], mix.inputs[6])
+        nt.links.new(tex.outputs['Color'], mix.inputs[7])
+        nt.links.new(mix.outputs[2], target)
+    else:
+        nt.links.new(rgb.outputs[0], target)
+    glow = None
+    if shader and any(any(k[5:8]) for k in keys):
+        glow = shader.inputs.get('Emission Color') or shader.inputs.get('Emission')
+        for link in list(glow.links):
+            nt.links.remove(link)
+        if 'Emission Strength' in shader.inputs:
+            shader.inputs['Emission Strength'].default_value = 1
+
+    fps = scene.render.fps / scene.render.fps_base
+    for t, r, g, b, use_map, er, eg, eb in keys:
+        frame = t * fps
+        rgb.outputs[0].default_value = (r, g, b, 1)
+        rgb.outputs[0].keyframe_insert('default_value', frame=frame)
+        if mix:
+            mix.inputs[0].default_value = use_map
+            mix.inputs[0].keyframe_insert('default_value', frame=frame)
+        if glow:
+            glow.default_value = (er, eg, eb, 1)
+            glow.keyframe_insert('default_value', frame=frame)
+
+for name, keys in COLORS.items():
+    animate(name, keys)
+print('WEB TAG colours animated:', len(COLORS))
+`;
 function mocapTick(){ // runs after stepPlayer/stepVR and stepRemotes, so every rig is already posed for this frame
   if(!mocap.rec)return;
   if(!isOwner()){mocapStop();return} // Mocap is owner-only
@@ -2770,12 +2846,12 @@ function mocapTick(){ // runs after stepPlayer/stepVR and stepRemotes, so every 
   const tt=(now-mocap.t0)/1000;
   mocap.times.push(tt);mocap.data.push(mocapSample(P.g,mocap.bones));
   mocap.eye.push(mocapEye());
-  mocap.gear=mocapGear(P.g,mocap.bones,mocap.gear);mocapExtraSample(tt);
+  mocap.gear=mocapGear(P.g,mocap.bones,mocap.gear);mocapColors(mocap.gear,tt);mocapExtraSample(tt);
   if(mocap.players)remotes.forEach(r=>{
     if(!r.g||!r.g.model)return;
     let e=mocap.rem.get(r);
     if(!e){const bones=mocapBonesOf(r.g);if(!bones.length)return;e={g:r.g,name:r.name||'Monke',bones,times:[],data:[]};mocap.rem.set(r,e)}
-    if(r.name)e.name=r.name;e.gear=mocapGear(r.g,e.bones,e.gear);e.times.push(tt);e.data.push(mocapSample(r.g,e.bones));
+    if(r.name)e.name=r.name;e.gear=mocapGear(r.g,e.bones,e.gear);mocapColors(e.gear,tt);e.times.push(tt);e.data.push(mocapSample(r.g,e.bones));
   });
   if(mocap.times.length>=MOCAP_MAX){mocapStop();mocapSay('Hit the length limit, take stopped')}
 }
@@ -2827,13 +2903,16 @@ function mocapExport(){
     if(useMap){const m=mapGltf.scene.clone(true);m.name='Map';exScene.add(m)} // same world transform as the live map, so the take lines up with it
     if(useWorld){if(mocap.world)exScene.add(mocap.world.clone(true));const board=mocapBoard();exScene.add(board);mocapSpeakers(board,tracks,t0);mocapCamera(exScene,tracks,t0)}
     mocapLights(exScene);
+    const gears=[mocap.gear];if(mocap.players)mocap.rem.forEach(e=>{if(e.times.length>1)gears.push(e.gear)});
+    const colors=mocapColorData(gears,t0,Date.now().toString(36));
+    const py=MOCAP_PY+"\nimport json\nCOLORS = json.loads(r'''"+JSON.stringify(colors)+"''')\n"+MOCAP_PY_COLORS;
     if(mocap.head)mocapHeadCam(exScene,tracks,times);
     const clip=new THREE.AnimationClip('Mocap',-1,tracks);
     new GLTFExporter().parse(exScene,res=>{
       const stamp=Date.now()+(useMap?'-map':'')+(others?'-players':'');
       if(MOCAP_BINARY)mocapDownload(res,'webtag-mocap-'+stamp+'.glb','model/gltf-binary');
       else mocapDownload(JSON.stringify(res),'webtag-mocap-'+stamp+'.gltf','model/gltf+json');
-      setTimeout(()=>mocapDownload(MOCAP_PY,'webtag-lighting.py','text/x-python'),800);
+      setTimeout(()=>mocapDownload(py,'webtag-lighting.py','text/x-python'),800);
       mocap.busy=false;mocapSay('Exported '+n+' frames'+(others?' + '+others+' player'+(others>1?'s':''):'')+(mocap.map&&lvl===1?' (some objects skipped)':mocap.map&&lvl>1?' (map skipped)':''));
     },err=>{console.error(err);if(lvl<2){run(lvl+1);return}mocap.busy=false;mocapSay('Export failed: '+String((err&&err.message)||err).slice(0,40))},
     {binary:MOCAP_BINARY,animations:[clip],trs:true});
