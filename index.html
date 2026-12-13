@@ -2556,8 +2556,8 @@ menuG.add(menuMesh);menuG.visible=false;scene.add(menuG);
 // Records every bone of the player model (local pos/rot/scale) plus the gorilla's root transform. Export builds a fresh copy of
 // Playermodel.glb (skinned, textured) per recorded player and bakes the take on as animation. Any gorilla holding a Secret Stick gets it on the right hand in the file.
 const MOCAP_FPS=60,MOCAP_MAX=36000,MOCAP_BINARY=true; // MOCAP_BINARY=false -> plain .gltf instead of .glb
-const mocap={rec:false,busy:false,bones:[],times:[],data:[],rem:new Map(),t0:0,next:0,msg:'',map:false,players:false};
-try{mocap.map=localStorage.getItem('monkeMocapMap')==='1';mocap.players=localStorage.getItem('monkeMocapPlayers')==='1'}catch(e){}
+const mocap={rec:false,busy:false,bones:[],times:[],data:[],rem:new Map(),t0:0,next:0,msg:'',map:false,players:false,head:false,eye:[]};
+try{mocap.map=localStorage.getItem('monkeMocapMap')==='1';mocap.players=localStorage.getItem('monkeMocapPlayers')==='1';mocap.head=localStorage.getItem('monkeMocapHead')==='1'}catch(e){}
 const mocapSay=m=>{mocap.msg=m};
 const mocapSecs=()=>mocap.times.length?mocap.times[mocap.times.length-1].toFixed(1):'0.0';
 // walk a gorilla's model but skip hats and the stick so bone/mesh order always matches a clean copy of Playermodel.glb
@@ -2725,17 +2725,42 @@ function mocapStart(){
   const bones=mocapBonesOf(P.g);
   if(!bones.length){mocapSay('No bones found on the model');return}
   mocap.rec=true;mocap.bones=bones;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocap.t0=performance.now();mocap.next=mocap.t0;
-  mocap.gear=null;mocap.lbCv=null;mocap.lbSig=null;mocap.lbN=0;mocap.cam=[];mocap.talk=[];mocap.lbIds=[];
+  mocap.gear=null;mocap.lbCv=null;mocap.lbSig=null;mocap.lbN=0;mocap.cam=[];mocap.talk=[];mocap.lbIds=[];mocap.eye=[];
   try{mocap.world=mocapWorld()}catch(e){console.warn('mocap world copy failed',e);mocap.world=null}
   mocapSay('Recording...');
 }
 function mocapStop(){mocap.rec=false;mocapSay(mocap.times.length?'Take saved: '+mocap.times.length+' frames':'Nothing recorded')}
 function mocapToggle(){if(mocap.busy)return;mocap.rec?mocapStop():mocapStart()}
-function mocapClear(){if(mocap.busy)return;mocap.rec=false;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocap.world=mocap.gear=mocap.lbCv=null;mocap.cam=[];mocapSay('Take cleared')}
+function mocapClear(){if(mocap.busy)return;mocap.rec=false;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocap.world=mocap.gear=mocap.lbCv=null;mocap.cam=[];mocap.eye=[];mocapSay('Take cleared')}
 function mocapSample(g,bones){
   const a=new Float32Array((bones.length+1)*10);let k=0;
   const put=o=>{a[k++]=o.position.x;a[k++]=o.position.y;a[k++]=o.position.z;a[k++]=o.quaternion.x;a[k++]=o.quaternion.y;a[k++]=o.quaternion.z;a[k++]=o.quaternion.w;a[k++]=o.scale.x;a[k++]=o.scale.y;a[k++]=o.scale.z};
   put(g.group);bones.forEach(put);return a;
+}
+// where your eyes are and where you're looking: the headset in VR, the first-person view on PC
+function mocapEye(){
+  const p=V(),q=new THREE.Quaternion();
+  if(renderer.xr.isPresenting){
+    const xc=renderer.xr.getCamera();rig.updateMatrixWorld(true);
+    rig.localToWorld(p.copy(xc.position)).sub(tpOff); // take the third-person pull-back off
+    rig.getWorldQuaternion(q).multiply(xc.quaternion);
+  }else{
+    P.g.rig.head.updateWorldMatrix(true,false);P.g.rig.head.getWorldPosition(p);
+    p.add(V().copy(EYE_OFF).applyQuaternion(P.g.group.quaternion).multiplyScalar(SIZE));
+    q.setFromEuler(new THREE.Euler(P.pitch,P.yaw,0,'YXZ'));
+  }
+  return[...p.toArray(),...q.toArray()];
+}
+// adds the Head_Camera and hides your own head (the game hides it from your own view too)
+function mocapHeadCam(exScene,tracks,times){
+  const c=new THREE.PerspectiveCamera(75,16/9,0.01,500);c.name='Head_Camera';exScene.add(c);
+  const e=mocap.eye;c.position.fromArray(e[0],0);c.quaternion.fromArray(e[0],3);
+  tracks.push(new THREE.VectorKeyframeTrack(c.uuid+'.position',times,e.flatMap(f=>f.slice(0,3))),
+              new THREE.QuaternionKeyframeTrack(c.uuid+'.quaternion',times,e.flatMap(f=>f.slice(3,7))));
+  const me=exScene.getObjectByName('Monke'),bones=[];me.traverse(o=>{if(o.isBone)bones.push(o)});
+  const head=bones[mocap.bones.indexOf(P.g.rig.head)];if(!head)return;
+  const tr=tracks.find(t=>t.name===head.uuid+'.scale');if(tr)for(let i=0;i<tr.values.length;i++)tr.values[i]*=0.0001;
+  head.scale.multiplyScalar(0.0001);
 }
 function mocapTick(){ // runs after stepPlayer/stepVR and stepRemotes, so every rig is already posed for this frame
   if(!mocap.rec)return;
@@ -2744,6 +2769,7 @@ function mocapTick(){ // runs after stepPlayer/stepVR and stepRemotes, so every 
   mocap.next=Math.max(mocap.next+1000/MOCAP_FPS,now-1000/MOCAP_FPS);
   const tt=(now-mocap.t0)/1000;
   mocap.times.push(tt);mocap.data.push(mocapSample(P.g,mocap.bones));
+  mocap.eye.push(mocapEye());
   mocap.gear=mocapGear(P.g,mocap.bones,mocap.gear);mocapExtraSample(tt);
   if(mocap.players)remotes.forEach(r=>{
     if(!r.g||!r.g.model)return;
@@ -2801,6 +2827,7 @@ function mocapExport(){
     if(useMap){const m=mapGltf.scene.clone(true);m.name='Map';exScene.add(m)} // same world transform as the live map, so the take lines up with it
     if(useWorld){if(mocap.world)exScene.add(mocap.world.clone(true));const board=mocapBoard();exScene.add(board);mocapSpeakers(board,tracks,t0);mocapCamera(exScene,tracks,t0)}
     mocapLights(exScene);
+    if(mocap.head)mocapHeadCam(exScene,tracks,times);
     const clip=new THREE.AnimationClip('Mocap',-1,tracks);
     new GLTFExporter().parse(exScene,res=>{
       const stamp=Date.now()+(useMap?'-map':'')+(others?'-players':'');
@@ -2834,7 +2861,7 @@ function cosBtnsFor(){ // non-owner accounts: one button per role they hold (mod
   else if(ids.length===3){b.push({id:ids[1],x:40,y:470,w:212,h:44});b.push({id:ids[2],x:260,y:470,w:212,h:44})}
   return COS_BTNS.slice(0,-1).concat(b)}
 const COS_BTNS_OWN=COS_BTNS.slice(0,-1).concat([{id:'back',x:40,y:420,w:136,h:44},{id:'stick',x:184,y:420,w:136,h:44},{id:'ostick',x:328,y:420,w:144,h:44},{id:'obadge',x:40,y:470,w:212,h:44},{id:'ccbadge',x:260,y:470,w:212,h:44}]); // owners own every exclusive cosmetic: stick, Owner stick, Owner badge and CC badge (second row)
-const MOCAP_BTNS=[{id:'mc_rec',x:40,y:84,w:432,h:56},{id:'mc_exp',x:40,y:148,w:432,h:56},{id:'mc_clr',x:40,y:212,w:432,h:56},{id:'mc_map',x:40,y:276,w:432,h:56},{id:'mc_pl',x:40,y:340,w:432,h:56},{id:'back',x:40,y:408,w:432,h:44}];
+const MOCAP_BTNS=[{id:'mc_rec',x:40,y:70,w:432,h:48},{id:'mc_exp',x:40,y:126,w:432,h:48},{id:'mc_clr',x:40,y:182,w:432,h:48},{id:'mc_map',x:40,y:238,w:432,h:48},{id:'mc_pl',x:40,y:294,w:432,h:48},{id:'mc_head',x:40,y:350,w:432,h:48},{id:'back',x:40,y:408,w:432,h:44}];
 const NAMES_BASE=[{id:'nm_name',x:40,y:66,w:432,h:46},{id:'nm_code',x:40,y:118,w:432,h:46},{id:'nm_pub',x:40,y:170,w:432,h:46},{id:'nm_start',x:40,y:222,w:432,h:46}],NAMES_BACK={id:'back',x:40,y:488,w:432,h:44};
 const NAMES_IN=NAMES_BASE.concat([{id:'nm_email',x:40,y:342,w:432,h:40},{id:'nm_pass',x:40,y:388,w:432,h:40},{id:'nm_in',x:40,y:434,w:212,h:40},{id:'nm_up',x:260,y:434,w:212,h:40},{id:'nm_dc',x:40,y:480,w:212,h:40},{id:'nm_gg',x:260,y:480,w:212,h:40},{...NAMES_BACK,y:528}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
 const namesBtns=()=>myUid?NAMES_OUT:NAMES_IN;
@@ -2868,7 +2895,7 @@ function hatThumb(hi,ci){
   return c;
 }
 function drawMenu(){
-  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel();
+  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+mocap.head+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel();
   if(key===menuDrawKey)return;menuDrawKey=key;
   const x=menuCx;x.clearRect(0,0,MW,MH);
   x.fillStyle='rgba(0,0,0,.88)';rr(0,0,MW,MH,28);x.fill();
@@ -2942,6 +2969,7 @@ function drawMenu(){
       else if(b.id==='mc_clr'){col='#0f9d8a';txt='Clear take';dim=!n&&!mocap.rec}
       else if(b.id==='mc_map'){col=mocap.map?'#3ecf6a':'#666';fg=mocap.map?'#000':'#fff';txt='Include map: '+(mocap.map?'ON':'OFF')}
       else if(b.id==='mc_pl'){col=mocap.players?'#3ecf6a':'#666';fg=mocap.players?'#000':'#fff';txt='Include other players: '+(mocap.players?'ON':'OFF')}
+      if(b.id==='mc_head'){col=mocap.head?'#3ecf6a':'#666';fg=mocap.head?'#000':'#fff';txt='Head camera: '+(mocap.head?'ON':'OFF')}
       x.globalAlpha=dim?0.4:1;x.fillStyle=col;rr(b.x,b.y,b.w,b.h,12);x.fill();
       if(i===menuHover){x.strokeStyle='#fff';x.lineWidth=4;rr(b.x,b.y,b.w,b.h,12);x.stroke()}
       x.fillStyle=fg;x.font='21px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(txt,b.x+b.w/2,b.y+b.h/2+7,b.w-16);x.globalAlpha=1;
@@ -3019,6 +3047,7 @@ function menuClick(id){
   else if(id==='mc_clr')mocapClear();
   else if(id==='mc_map'){mocap.map=!mocap.map;try{localStorage.setItem('monkeMocapMap',mocap.map?'1':'0')}catch(e){}}
   else if(id==='mc_pl'){mocap.players=!mocap.players;try{localStorage.setItem('monkeMocapPlayers',mocap.players?'1':'0')}catch(e){}}
+  else if(id==='mc_head'){mocap.head=!mocap.head;try{localStorage.setItem('monkeMocapHead',mocap.head?'1':'0')}catch(e){}}
   else if(id==='back'){menuPage='main';menuHover=-1;menuDrawKey=''}
   else if(id.startsWith('hat:')){cos.hat=+id.slice(4);wearHat()}
   else if(id.startsWith('col:')){cos.col=+id.slice(4);wearHat()}
@@ -3562,6 +3591,7 @@ btn(mp,()=>mocapExport(),()=>{const n=mocap.times.length;return ['Export GLB'+(n
 btn(mp,()=>mocapClear(),()=>{const n=mocap.times.length;return ['Clear take','#0f9d8a','#fff',!n&&!mocap.rec]});
 btn(mp,()=>{mocap.map=!mocap.map;try{localStorage.setItem('monkeMocapMap',mocap.map?'1':'0')}catch(e){}},()=>onoff(mocap.map,'Include map'));
 btn(mp,()=>{mocap.players=!mocap.players;try{localStorage.setItem('monkeMocapPlayers',mocap.players?'1':'0')}catch(e){}},()=>onoff(mocap.players,'Include other players'));
+btn(mp,()=>{mocap.head=!mocap.head;try{localStorage.setItem('monkeMocapHead',mocap.head?'1':'0')}catch(e){}},()=>onoff(mocap.head,'Head camera'));
 const mm=document.createElement('div');mm.className='pmmsg';mp.appendChild(mm);upds.push(()=>{mm.textContent=mocap.msg||''});
 // ---- Chat page: message history + a text box, inside the menu (same data as the in-game chat) ----
 back(chp);
