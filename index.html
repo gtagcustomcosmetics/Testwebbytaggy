@@ -1181,7 +1181,7 @@ function furTick(t){const f=g=>{if(g.tg)redTick(g,t);else if(g.fur===-1)rainbow(
 const MIC_LEN=1.0,MIC_ADJ={s:0.56,x:-0.06,y:0.02,z:0,rx:0,ry:-100,rz:-65};
 let micGltf=null,micState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Mic button)
 // Candy Cane cosmetic settings (the code is further down, next to the Mic). Same placement system as the stick and the mic.
-const CANE_LEN=1.0,CANE_ADJ={s:0.5,x:-0.012,y:0.049,z:0.009,rx:0,ry:-100,rz:-65};
+const CANE_LEN=1.0,CANE_ADJ={s:0.5,x:-0.105,y:0.05,z:0.009,rx:0,ry:-100,rz:-65};
 let caneGltf=null,caneState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Cane button)
 const cos={hat:0,col:0,fur:FUR_ORIG,shirt:0,cmic:0,cane:0};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (off by default) */
 let wasBanned=false;let sb=null,myUid=null,myRole='player',myRoles=[],loadingOutfit=false,outfitT=0; // account state (Supabase), filled in by the account code further down
@@ -1358,7 +1358,7 @@ function makeCane(){
   const f=CANE_LEN/Math.max(sz.x,sz.y,sz.z,1e-6);g.scale.setScalar(f); // same size as before
   const w=new THREE.Group();w.add(g);
   const tip=V().set(0.098,0,0).multiplyScalar(f).applyEuler(g.rotation); // the straight tip of the cane
-  const along=V().set(-0.238,-0.206,0).normalize().applyEuler(g.rotation); // from the straight tip toward the loop
+  const along=V().set(-0.299,-0.058,0).normalize().applyEuler(g.rotation); // from the straight tip toward the loop
   g.position.copy(along).multiplyScalar(-0.22).sub(tip); // the fist holds the shaft a little way up from the straight tip
   w.traverse(o=>{if(o.isMesh){o.frustumCulled=false;if(o.material&&Array.isArray(o.material))o.material=o.material.map(m=>m.clone());else if(o.material)o.material=o.material.clone()}}); // keeps the cane's own stripe texture
   return w;
