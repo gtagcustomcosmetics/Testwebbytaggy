@@ -1153,7 +1153,10 @@ function furTick(t){const f=g=>{if(g.tg)redTick(g,t);else if(g.fur===-1)rainbow(
 // Mic cosmetic settings (the Mic code itself is further down, next to the stick)
 const MIC_LEN=1.0,MIC_ADJ={s:0.56,x:-0.06,y:0.02,z:0,rx:0,ry:-100,rz:-65};
 let micGltf=null,micState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Mic button)
-const cos={hat:0,col:0,fur:FUR_ORIG,shirt:0,cmic:0};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (off by default) */
+// Candy Cane cosmetic settings (the code is further down, next to the Mic). Same placement system as the stick and the mic.
+const CANE_LEN=1.0,CANE_ADJ={s:0.5,x:-0.06,y:0.02,z:0,rx:0,ry:-100,rz:-65};
+let caneGltf=null,caneState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Cane button)
+const cos={hat:0,col:0,fur:FUR_ORIG,shirt:0,cmic:0,cane:0};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (off by default) */
 let wasBanned=false;let sb=null,myUid=null,myRole='player',myRoles=[],loadingOutfit=false,outfitT=0; // account state (Supabase), filled in by the account code further down
 const amBanned=()=>hasRole('banned',myRoles,myRole); // banned beats every other role, even if a mod/owner copy is left in the roles array
 // ---- accounts required: no sign-in, no play (the sign-in wall below covers the screen; these are the backup locks) ----
@@ -1163,13 +1166,14 @@ let stickOn=0; // 0 = no stick, 1 = mod stick (dark brown), 2 = manager stick (f
 try{const v=+localStorage.getItem('monkeStick');if(v===1||v===2)stickOn=v}catch(e){}
 let badgeOn=0; // 0 = no badge, 1 = owner badge, 2 = CC badge (on the chest). Which one you may wear comes from your role in the database: cc -> CC badge only, owner -> both.
 try{const v=+localStorage.getItem('monkeBadge');if(v===1||v===2)badgeOn=v}catch(e){}
-try{const sv=JSON.parse(localStorage.getItem('monkeCos')||'{}');if(sv.hat>=0&&sv.hat<hatDefs.length)cos.hat=sv.hat|0;if(sv.col>=0&&sv.col<COLS.length)cos.col=sv.col|0;if(typeof sv.fur==='number')cos.fur=(sv.fur===0xffffff&&!sv.fv2)?FUR_ORIG:sv.fur;if(sv.shirtv===2&&(sv.shirt===0||sv.shirt===1))cos.shirt=sv.shirt;cos.shirtv=2;cos.fv2=1;if(sv.cmic===1)cos.cmic=1}catch(e){}
+try{const sv=JSON.parse(localStorage.getItem('monkeCos')||'{}');if(sv.hat>=0&&sv.hat<hatDefs.length)cos.hat=sv.hat|0;if(sv.col>=0&&sv.col<COLS.length)cos.col=sv.col|0;if(typeof sv.fur==='number')cos.fur=(sv.fur===0xffffff&&!sv.fv2)?FUR_ORIG:sv.fur;if(sv.shirtv===2&&(sv.shirt===0||sv.shirt===1))cos.shirt=sv.shirt;cos.shirtv=2;cos.fv2=1;if(sv.cmic===1)cos.cmic=1;if(sv.cane===1&&!cos.cmic)cos.cane=1}catch(e){}
 const cosEl=document.createElement('div');cosEl.id='cos';
 cosEl.innerHTML='<b>Wardrobe</b><div id="hl"></div><div id="sl"></div><div id="cl"></div><b>Fur color</b><div id="fl"></div><small>Check yourself in the mirror!<br>Click outside this box to play.</small>';
 $('help').appendChild(cosEl);['click','mousedown'].forEach(ev=>cosEl.addEventListener(ev,e=>e.stopPropagation()));
 hatDefs.forEach((h,i)=>{const b=document.createElement('button');b.textContent=h[0];b.onclick=()=>{cos.hat=i;wearHat()};$('hl').appendChild(b)});
 {const b=document.createElement('button');b.id='shirtbtn';b.onclick=()=>{cos.shirt=cos.shirt?0:1;wearHat()};$('sl').appendChild(b)} // Shirt: normal wardrobe item (everyone has it)
 {const b=document.createElement('button');b.id='cmicbtn';b.onclick=()=>toggleCMic();$('sl').appendChild(b)} // Mic: normal wardrobe item (everyone has it)
+{const b=document.createElement('button');b.id='ccanebtn';b.onclick=()=>toggleCane();$('sl').appendChild(b)} // Candy Cane: normal wardrobe item (everyone has it)
 const shirtLabel=()=>'Shirt'+(shirtState==='fail'?' (file missing)':shirtState==='loading'&&cos.shirt?' (loading...)':'');
 COLS.forEach((c,i)=>{const d=document.createElement('span');d.className='sw';d.style.background='#'+c.toString(16).padStart(6,'0');d.onclick=()=>{cos.col=i;wearHat()};$('cl').appendChild(d)});
 const FURS=[FUR_ORIG,0xffffff,0xe8742a,0xd62f2f,0xff7eb6,0x9b59b6,0x3b7ddd,0x25c4e8,0x2ecc71,0xb6e63a,0xf6d32d,0x8a5a2b,0x2b2b2b,-1];
@@ -1178,11 +1182,13 @@ FURS.forEach(v=>{const d=document.createElement('span');d.className='sw';d.datas
 const fp=document.createElement('input');fp.type='color';fp.value='#ff8800';fp.title='Custom fur color';fp.style.cssText='width:30px;height:26px;border:0;padding:0;vertical-align:middle;background:none';
 fp.oninput=()=>{cos.fur=parseInt(fp.value.slice(1),16);wearHat()};$('fl').appendChild(fp);
 const cmicLabel=()=>'Mic'+(micState==='fail'?' (file missing)':micState==='loading'&&cos.cmic?' (loading...)':'');
+const caneLabel=()=>'Cane'+(caneState==='fail'?' (file missing)':caneState==='loading'&&cos.cane?' (loading...)':'');
 function wearHat(){
-  setHat(P.g,cos.hat,cos.col);setFur(P.g,cos.fur);setShirt(P.g,cos.shirt);setCMic(P.g,cos.cmic);netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic});
+  setHat(P.g,cos.hat,cos.col);setFur(P.g,cos.fur);setShirt(P.g,cos.shirt);setCMic(P.g,cos.cmic);setCane(P.g,cos.cane);netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,cane:cos.cane});
   [...$('hl').children].forEach((b,i)=>b.classList.toggle('on',i===cos.hat));
   {const sb=$('shirtbtn');if(sb){sb.textContent=shirtLabel();sb.classList.toggle('on',cos.shirt===1)}}
   {const mb=$('cmicbtn');if(mb){mb.textContent=cmicLabel();mb.classList.toggle('on',cos.cmic===1)}}
+  {const cb=$('ccanebtn');if(cb){cb.textContent=caneLabel();cb.classList.toggle('on',cos.cane===1)}}
   [...$('cl').children].forEach((d,i)=>d.classList.toggle('on',i===cos.col));
   [...$('fl').children].forEach(d=>{if(d.dataset.v!==undefined)d.classList.toggle('on',+d.dataset.v===cos.fur)});
   try{localStorage.setItem('monkeCos',JSON.stringify(cos))}catch(e){}
@@ -1284,7 +1290,77 @@ function setCMic(g,on){
 // the Mic and the stick share the right hand, so wearing one puts the other away
 function toggleCMic(){
   cos.cmic=cos.cmic?0:1;
-  if(cos.cmic&&stickOn)setStickShow(0);
+  if(cos.cmic){cos.cane=0;if(stickOn)setStickShow(0)}
+  wearHat();
+}
+
+
+// ---------- Candy Cane cosmetic: candycane.glb, held in the right hand exactly like the Mic and the stick. Everyone owns it (no role needed). ----------
+// Same size / placement system as the stick: the model's longest side is stood up along the hand's forward direction, then CANE_ADJ places it (copy of STICK_ADJ).
+// If the cane sits wrong in the hand, nudge CANE_ADJ (s = scale, x/y/z = offset in gorilla units, rx/ry/rz = rotation in degrees).
+(async()=>{ // loads in the background (never blocks the game starting); GitHub Pages is case-sensitive so try a few names
+  const tryLoad=f=>new GLTFLoader().loadAsync(f).catch(()=>null);
+  let g=null;for(const f of ['Cosmetics/candycane.glb','Cosmetics/CANDYCANE.glb','Cosmetics/CandyCane.glb','candycane.glb','CANDYCANE.glb','CandyCane.glb']){g=await tryLoad(f);if(g)break}
+  if(!g||!g.scene){console.warn('candycane.glb not available - Cane skipped');caneState='fail';try{wearHat()}catch(e){}return}
+  caneState='ok';caneGltf=g;
+  try{P.g.caneOn=undefined;setCane(P.g,cos.cane);remotes.forEach(r=>{if(r.wantCane){r.g.caneOn=undefined;setCane(r.g,1)}});wearHat()}catch(e){console.warn('cane apply failed',e)}
+})();
+function caneHookOnTop(g){ // true when the curl of the cane is at the +Y end (the end that points away from the fist)
+  g.updateMatrixWorld(true);
+  const pts=[];
+  g.traverse(o=>{if(o.isMesh&&o.geometry&&o.geometry.attributes.position){const p=o.geometry.attributes.position;for(let i=0;i<p.count;i++)pts.push(V().fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld))}});
+  if(pts.length<12)return true;
+  // The straight end sits on the shaft's line; the hook end curls away from it. Compare how far each end's centre is (sideways) from the middle of the cane.
+  pts.sort((a,b)=>a.y-b.y);
+  const k=Math.max(4,Math.round(pts.length*0.1)),ym=(pts[0].y+pts[pts.length-1].y)/2;
+  const cen=a=>({x:a.reduce((t,p)=>t+p.x,0)/a.length,z:a.reduce((t,p)=>t+p.z,0)/a.length});
+  const mid=cen(pts.slice().sort((a,b)=>Math.abs(a.y-ym)-Math.abs(b.y-ym)).slice(0,k)),lo=cen(pts.slice(0,k)),hi=cen(pts.slice(-k));
+  return Math.hypot(hi.x-mid.x,hi.z-mid.z)>=Math.hypot(lo.x-mid.x,lo.z-mid.z);
+}
+function makeCane(){
+  const src=clone(caneGltf.scene);
+  // the .glb also carries a leftover plain-white copy of the cane (no texture): keep only the striped meshes (if there are none, keep everything)
+  const hasMap=o=>(Array.isArray(o.material)?o.material:[o.material]).some(m=>m&&m.map);
+  let striped=0;src.traverse(o=>{if(o.isMesh&&hasMap(o))striped++});
+  if(striped){const junk=[];src.traverse(o=>{if(o.isMesh&&!hasMap(o))junk.push(o)});junk.forEach(o=>{if(o.parent)o.parent.remove(o)})}
+  src.updateMatrixWorld(true);
+  const box=new THREE.Box3().setFromObject(src),sz=box.getSize(V()),holder=new THREE.Group();
+  holder.add(src);
+  if(sz.x>=sz.y&&sz.x>=sz.z)holder.rotation.z=PI/2;else if(sz.z>=sz.y&&sz.z>=sz.x)holder.rotation.x=-PI/2; // longest axis stands up along +Y
+  const g=new THREE.Group();g.add(holder);g.updateMatrixWorld(true);
+  if(!caneHookOnTop(g))g.rotation.z=PI; // the hook always ends up at the far end, the straight end in the fist
+  g.updateMatrixWorld(true);
+  const b2=new THREE.Box3().setFromObject(g),len=Math.max(b2.max.y-b2.min.y,1e-6),c=b2.getCenter(V());
+  const f=CANE_LEN/len;g.scale.setScalar(f);
+  const w=new THREE.Group();w.add(g);
+  g.position.set(-c.x*f,-b2.min.y*f-0.22,-c.z*f); // bottom end sits just behind the fist, the rest sticks out forward
+  w.traverse(o=>{if(o.isMesh){o.frustumCulled=false;if(o.material&&Array.isArray(o.material))o.material=o.material.map(m=>m.clone());else if(o.material)o.material=o.material.clone()}}); // keeps the cane's own stripe texture
+  return w;
+}
+function caneApply(g){
+  const o=g&&g.caneObj;if(!o)return;const ws=o.userData.ws,a=CANE_ADJ;
+  o.scale.set(a.s/ws.x,a.s/ws.y,a.s/ws.z); // 1/ws cancels the wrist bone's world scale so the cane keeps a fixed size
+  o.position.set(a.x/ws.x,(0.06+a.y)/ws.y,a.z/ws.z);
+  o.rotation.set(a.rx*PI/180,a.ry*PI/180,a.rz*PI/180);
+}
+function setCane(g,on){
+  on=on?1:0;
+  if(!caneGltf||!g||!g.rig){if(g)g.caneOn=0;return}
+  if(g.caneOn===on&&(!on||g.caneObj))return;
+  if(g.caneObj){if(g.caneObj.parent)g.caneObj.parent.remove(g.caneObj);g.caneObj=null}
+  g.caneOn=on;
+  if(!on)return;
+  try{
+    const o=makeCane(),ws=g.rig.ws[1];
+    o.userData.ws=ws.clone();
+    g.rig.wrist[1].add(o);g.caneObj=o;
+    caneApply(g);
+  }catch(e){console.warn('cane setup failed',e);g.caneOn=0;g.caneObj=null}
+}
+// the Cane, the Mic and the stick all share the right hand, so wearing one puts the others away
+function toggleCane(){
+  cos.cane=cos.cane?0:1;
+  if(cos.cane){cos.cmic=0;if(stickOn)setStickShow(0)}
   wearHat();
 }
 
@@ -1300,7 +1376,7 @@ function badgeSpot(g){ // where the badge goes, measured once per gorilla in the
   const H=Math.max(0.3,_tgH.y),k=H/BADGE_REF_H,x=BADGE_POS.x*k,y=BADGE_POS.y*k;
   _tgO.set(x,y,H*2).applyMatrix4(grp.matrixWorld);_tgD.set(0,0,-1).transformDirection(grp.matrixWorld);
   _tgR.set(_tgO,_tgD);_tgR.far=H*4*grp.matrixWorld.getMaxScaleOnAxis();
-  const notProp=o=>{for(let n=o;n&&n!==g.model;n=n.parent)if(n===g.hatObj||n===g.stickObj||n===g.cmicObj)return false;return true};
+  const notProp=o=>{for(let n=o;n&&n!==g.model;n=n.parent)if(n===g.hatObj||n===g.stickObj||n===g.cmicObj||n===g.caneObj)return false;return true};
   const hit=_tgR.intersectObject(g.model,true).find(h=>notProp(h.object));
   let z=0.093*k;if(hit){grp.worldToLocal(_tgH.copy(hit.point));if(_tgH.z>0.05*k&&_tgH.z<0.13*k)z=_tgH.z} // body surface in front of the chest (ignore a hand/arm that happens to be in the way)
   return g.badgeSpot={x,y,z,k};
@@ -1378,7 +1454,7 @@ function chestSpot(g){ // where on the model the name goes, measured once per go
   // shoot a ray at the chest from the front to find exactly where the body surface is
   _tgO.set(0,cy,H*2).applyMatrix4(grp.matrixWorld);_tgD.set(0,0,-1).transformDirection(grp.matrixWorld);
   _tgR.set(_tgO,_tgD);_tgR.far=H*4*grp.matrixWorld.getMaxScaleOnAxis();
-  const notProp=o=>{for(let n=o;n&&n!==g.model;n=n.parent)if(n===g.hatObj||n===g.stickObj||n===g.cmicObj)return false;return true};
+  const notProp=o=>{for(let n=o;n&&n!==g.model;n=n.parent)if(n===g.hatObj||n===g.stickObj||n===g.cmicObj||n===g.caneObj)return false;return true};
   const hit=_tgR.intersectObject(g.model,true).find(h=>notProp(h.object));
   let z=0.12*H;if(hit){grp.worldToLocal(_tgH.copy(hit.point));z=_tgH.z}
   return g.chestSpot={y:cy,z:z+0.012*H,w:TAG_W*H};
@@ -1469,7 +1545,7 @@ $('mpname').addEventListener('input',()=>{if(nameBad($('mpname').value)){$('mpna
   P.g.group.remove(P.tag);P.tag=mkTag(myName(),P.g);P.g.group.add(P.tag);
   try{localStorage.setItem('monkeName',myName())}catch(e){}netSend({t:'n',name:myName()});if(!nameFromDb)saveUsername()});
 const okI=(v,n)=>Number.isInteger(v)&&v>=0&&v<n;
-function addRemote(id,name,hat,col,fur,stick,badge,shirt,cmic){
+function addRemote(id,name,hat,col,fur,stick,badge,shirt,cmic,cane){
   name=typeof name==='string'?name.slice(0,14):undefined;
   if(name&&nameBad(name))name='Monke'; // other players' names get the same filter
   let r=remotes.get(id);
@@ -1479,6 +1555,7 @@ function addRemote(id,name,hat,col,fur,stick,badge,shirt,cmic){
   if(typeof fur==='number'&&isFinite(fur))setFur(r.g,fur<0?-1:(fur&0xffffff));
   if(shirt!==undefined){r.wantShirt=shirt===1||shirt===true;setShirt(r.g,r.wantShirt)} // purely visual, so just trust the 0/1
   if(cmic!==undefined){r.wantCMic=cmic===1||cmic===true;setCMic(r.g,r.wantCMic)} // the Mic is purely visual too
+  if(cane!==undefined){r.wantCane=cane===1||cane===true;setCane(r.g,r.wantCane)} // so is the Candy Cane
   if(stick!==undefined&&!equipCols){r.stick=stick===2?2:(stick===1||stick===true?1:0);r.badge=badge===1||badge===2?badge:0;if(r.role)roleApply(r.g,r.role,r.stick,r.badge,r.roles)} // fallback while the server columns don't exist yet (role still checked in the database)
   else if(stick!==undefined&&r.uid&&((stick===2?2:(stick===1||stick===true?1:0))!==(r.stick|0)||(badge===1||badge===2?badge:0)!==(r.badge|0)))refreshRemote(id); // what a client CLAIMS only triggers a re-check; what is shown (role, stick, badge) comes from the database
   return r;
@@ -1696,10 +1773,10 @@ function onData(id0,d){
   if(d.t==='hi'&&typeof d.id==='string'&&d.id&&d.id!==id0&&id0===HOST_ID)alias.set(id0,d.id);
   const id=key_(id0);const rr=remotes.get(id);if(rr)rr.last=performance.now();
   const fromHost=isHostKey(id0); // game state / lobby control only counts when it comes from the lobby host
-  if(d.t==='hi'){const hr=addRemote(id,d.name,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic);hr.seq=Number.isFinite(d.seq)?d.seq:9999;setRemoteUid(id,id0);
+  if(d.t==='hi'){const hr=addRemote(id,d.name,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic,d.cane);hr.seq=Number.isFinite(d.seq)?d.seq:9999;setRemoteUid(id,id0);
     if(fromHost&&!roomCode&&typeof d.lc==='string'&&/^[A-Z0-9]{4}$/.test(d.lc)&&d.lc!==pubCode){pubCode=d.lc;updCount();paintCode()}}
   else if(d.t==='q'){const r=remotes.get(id);if(r&&Number.isFinite(d.seq))r.seq=d.seq}
-  else if(d.t==='c')addRemote(id,undefined,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic);
+  else if(d.t==='c')addRemote(id,undefined,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic,d.cane);
   else if(d.t==='n')addRemote(id,d.name);
   else if(d.t==='chat')chatRecv(id,d.m);
   else if(d.t==='sb')snowRecv(id,d);
@@ -1732,7 +1809,7 @@ function wire(c){
   c.on('open',()=>{
     if(net&&net.host&&[...net.conns.values()].filter(x=>x.open&&x!==c).length+1>=MAX_PLAYERS){   // lobby full: turn the newcomer away
       c.rejected=true;if(net.conns.get(id)===c)net.conns.delete(id);c.send({t:'full'});setTimeout(()=>{try{c.close()}catch(e){}},500);return}
-    c.send({t:'hi',id:net.peer.id,lc:(net.host&&!roomCode)?pubCode:undefined,seq:net.seq,name:myName(),hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,uid:myUid});
+    c.send({t:'hi',id:net.peer.id,lc:(net.host&&!roomCode)?pubCode:undefined,seq:net.seq,name:myName(),hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,cane:cos.cane,uid:myUid});
     if(net&&net.host)c.send({t:'peers',seq:net.n++,ids:[...net.conns.keys()].filter(k=>k!==id&&net.conns.get(k).open)});
     if(net&&net.host)c.send(gameState())});
   c.on('data',d=>{if(!c.rejected)onData(id,d)});
@@ -2011,10 +2088,10 @@ async function vrSign(up){
 async function setStickShow(v){
   if(amBanned())return;
   stickOn=v===2?2:(v?1:0);try{localStorage.setItem('monkeStick',String(stickOn))}catch(e){}
-  if(stickOn&&cos.cmic){cos.cmic=0;setCMic(P.g,0);try{localStorage.setItem('monkeCos',JSON.stringify(cos))}catch(e){}} // one thing in the right hand at a time
+  if(stickOn&&(cos.cmic||cos.cane)){cos.cmic=0;cos.cane=0;setCMic(P.g,0);setCane(P.g,0);try{localStorage.setItem('monkeCos',JSON.stringify(cos))}catch(e){}} // one thing in the right hand at a time
   roleApply(P.g,myRole,stickOn,badgeOn,myRoles);
   await saveEquip();roleApply(P.g,myRole,stickOn,badgeOn,myRoles); // the server decides what you may wear
-  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic}); // others re-read it from the database
+  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,cane:cos.cane}); // others re-read it from the database
 }
 function discordName(u){const m=(u&&u.user_metadata)||{};if(String(m.iss||'').includes('google'))return null; // don't show a Google account's real name on screen
   return (m.custom_claims&&m.custom_claims.global_name)||m.full_name||m.name||null} // Discord logins carry their name here; email logins have none, so the box falls back to the email
@@ -2023,7 +2100,7 @@ async function setBadgeShow(v){
   badgeOn=v===1||v===2?v:0;try{localStorage.setItem('monkeBadge',String(badgeOn))}catch(e){}
   roleApply(P.g,myRole,stickOn,badgeOn,myRoles);
   await saveEquip();roleApply(P.g,myRole,stickOn,badgeOn,myRoles);
-  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic});
+  netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,cane:cos.cane});
 }
 let acctDbg=''; // small status shown after "Signed in" on PC: what the server says you may wear / whether saving worked
 function showDbg(m){acctDbg=m;const st=$('acctStat');if(st&&myUid)st.textContent='Signed in: '+acctLabel+(m?'  ['+m+']':'');console.log('[cosmetics]',m)}
@@ -2960,7 +3037,7 @@ try{mocap.map=localStorage.getItem('monkeMocapMap')==='1';mocap.players=localSto
 const mocapSay=m=>{mocap.msg=m};
 const mocapSecs=()=>mocap.times.length?mocap.times[mocap.times.length-1].toFixed(1):'0.0';
 // walk a gorilla's model but skip hats and the stick so bone/mesh order always matches a clean copy of Playermodel.glb
-function mocapWalk(o,fn,g=P.g){fn(o);for(const c of o.children){if(c===g.hatObj||c===g.stickObj||c===g.cmicObj||(g.shirtSleeves&&g.shirtSleeves.includes(c)))continue;mocapWalk(c,fn,g)}}
+function mocapWalk(o,fn,g=P.g){fn(o);for(const c of o.children){if(c===g.hatObj||c===g.stickObj||c===g.cmicObj||c===g.caneObj||(g.shirtSleeves&&g.shirtSleeves.includes(c)))continue;mocapWalk(c,fn,g)}}
 function mocapBonesOf(g){const b=[];mocapWalk(g.model,o=>{if(o.isBone)b.push(o)},g);return b}
 // ---------- MOCAP extras: cosmetics, objects built by the code, leaderboard, held camera ----------
 const mocapCamObj=()=>scene.children.find(o=>o.userData.mocapCam);
@@ -2973,7 +3050,7 @@ function mocapCopy(o){
 }
 // everything one gorilla is wearing / holding. i = bone it hangs on (-1 = the body root)
 function mocapGear(g,bones,old){
-  const items=[g.hatObj,g.stickObj,g.cmicObj,g.badgeObj,g.tag,...(g.shirtObjs||[])].filter(o=>o&&o.parent);
+  const items=[g.hatObj,g.stickObj,g.cmicObj,g.caneObj,g.badgeObj,g.tag,...(g.shirtObjs||[])].filter(o=>o&&o.parent);
   const key=items.map(o=>o.uuid).join();
   if(old&&old.key===key)return old;
   let body=old&&old.body; // body colours are taken when the player first shows up in the take
@@ -3139,8 +3216,8 @@ const NAMES_BASE=[{id:'nm_name',x:40,y:66,w:432,h:46},{id:'nm_code',x:40,y:118,w
 const NAMES_IN=NAMES_BASE.concat([{id:'nm_dc',x:40,y:350,w:212,h:48},{id:'nm_gg',x:260,y:350,w:212,h:48},{...NAMES_BACK,y:420}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
 const namesBtns=()=>myUid?NAMES_OUT:NAMES_IN;
 const _shirtBtnCache=new WeakMap();
-const SHIRT_BTN={id:'shirt',x:33,y:84+Math.ceil(hatDefs.length/7)*66+2,w:218,h:36},MIC_BTN={id:'cmic',x:259,y:SHIRT_BTN.y,w:218,h:36}; // Shirt toggle: a normal wardrobe item, right under the hat thumbnails
-function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){r=[SHIRT_BTN,MIC_BTN].concat(a);_shirtBtnCache.set(a,r)}return r}
+const SHIRT_BTN={id:'shirt',x:33,y:84+Math.ceil(hatDefs.length/7)*66+2,w:140,h:36},MIC_BTN={id:'cmic',x:185,y:SHIRT_BTN.y,w:140,h:36},CANE_BTN={id:'cane',x:337,y:SHIRT_BTN.y,w:140,h:36}; // Shirt toggle: a normal wardrobe item, right under the hat thumbnails
+function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){r=[SHIRT_BTN,MIC_BTN,CANE_BTN].concat(a);_shirtBtnCache.set(a,r)}return r}
 let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='modes'?MODE_BTNS:menuPage==='names'?namesBtns():mainBtns();
 let menuHover=-1,menuDrawKey='',menuOpen=false,mPrevReq=false,mArm=false;const mPrevTrig=[false,false];
 function rr(x,y,w,h,r){menuCx.beginPath();menuCx.moveTo(x+r,y);menuCx.arcTo(x+w,y,x+w,y+h,r);menuCx.arcTo(x+w,y+h,x,y+h,r);menuCx.arcTo(x,y+h,x,y,r);menuCx.arcTo(x,y,x+w,y,r);menuCx.closePath()}
@@ -3168,7 +3245,7 @@ function hatThumb(hi,ci){
   return c;
 }
 function drawMenu(){
-  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel()+'|'+canFreeze();
+  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+cos.cane+caneState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel()+'|'+canFreeze();
   if(key===menuDrawKey)return;menuDrawKey=key;
   const x=menuCx;x.clearRect(0,0,MW,MH);
   x.fillStyle='rgba(0,0,0,.88)';rr(0,0,MW,MH,28);x.fill();
@@ -3198,6 +3275,9 @@ function drawMenu(){
       }else if(k==='cmic'){ // wardrobe item, same look as Shirt
         sel=cos.cmic===1;x.fillStyle='#2e2e2e';rr(b.x,b.y,b.w,b.h,12);x.fill();
         x.fillStyle='#fff';x.font='15px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(cmicLabel()+': '+(sel?'ON':'OFF'),b.x+b.w/2,b.y+b.h/2+6,b.w-16);
+      }else if(k==='cane'){ // wardrobe item, same look as Shirt and Mic
+        sel=cos.cane===1;x.fillStyle='#2e2e2e';rr(b.x,b.y,b.w,b.h,12);x.fill();
+        x.fillStyle='#fff';x.font='15px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(caneLabel()+': '+(sel?'ON':'OFF'),b.x+b.w/2,b.y+b.h/2+6,b.w-16);
       }else if(k==='stick'||k==='ostick'||k==='obadge'||k==='ccbadge'){
         const on=k==='stick'?stickOn===1:k==='ostick'?stickOn===2:k==='ccbadge'?badgeOn===2:badgeOn===1;x.fillStyle=on?'#3ecf6a':'#d9534f';rr(b.x,b.y,b.w,b.h,12);x.fill();
         x.fillStyle=on?'#000':'#fff';x.font='13px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText((k==='shirt'?'Shirt: ':k==='stick'?'Stick: ':k==='ostick'?'Manager: ':k==='ccbadge'?'CC badge: ':'Owner badge: ')+(on?'ON':'OFF'),b.x+b.w/2,b.y+b.h/2+5,b.w-10);
@@ -3312,6 +3392,7 @@ function menuClick(id){
   else if(id==='cos'){menuPage='cos';menuHover=-1;menuDrawKey=''}
   else if(id==='shirt'){cos.shirt=cos.shirt?0:1;wearHat()}
   else if(id==='cmic')toggleCMic();
+  else if(id==='cane')toggleCane();
   else if(id==='stick')setStickShow(stickOn===1?0:1);
   else if(id==='ostick')setStickShow(stickOn===2?0:2);
   else if(id==='obadge')setBadgeShow(badgeOn===1?0:1);
