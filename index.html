@@ -1353,12 +1353,13 @@ function makeCane(){
   src.updateMatrixWorld(true);
   const box=new THREE.Box3().setFromObject(src),sz=box.getSize(V()),holder=new THREE.Group();
   holder.add(src);
-  // The shaft is slanted inside candycane.glb, so turn it upright: straight end in the fist, loop at the far end.
-  const g=new THREE.Group();g.add(holder);g.rotation.z=PI/2-Math.atan2(-0.206,-0.238); // direction from the straight tip toward the loop
+  // Straight end in the fist, loop at the far end, pointing forward out of the hand.
+  const g=new THREE.Group();g.add(holder);g.rotation.z=-PI/2;
   const f=CANE_LEN/Math.max(sz.x,sz.y,sz.z,1e-6);g.scale.setScalar(f); // same size as before
   const w=new THREE.Group();w.add(g);
   const tip=V().set(0.098,0,0).multiplyScalar(f).applyEuler(g.rotation); // the straight tip of the cane
-  g.position.set(-tip.x,-tip.y-0.22,-tip.z); // straight tip sits just behind the fist, the loop sticks out forward
+  const along=V().set(-0.238,-0.206,0).normalize().applyEuler(g.rotation); // from the straight tip toward the loop
+  g.position.copy(along).multiplyScalar(-0.22).sub(tip); // the fist holds the shaft a little way up from the straight tip
   w.traverse(o=>{if(o.isMesh){o.frustumCulled=false;if(o.material&&Array.isArray(o.material))o.material=o.material.map(m=>m.clone());else if(o.material)o.material=o.material.clone()}}); // keeps the cane's own stripe texture
   return w;
 }
