@@ -1331,7 +1331,7 @@ let HOST_ID=BASE_ID,roomCode=''; // HOST_ID = the lobby name; roomCode = private
 const remotes=new Map(),alias=new Map(),bannedPeers=new Set(),_tv=V(),_X=V(1,0,0),_Z=V(0,0,1);let netT=0,netHeadPitch=0,netHeadRoll=0;
 const key_=id=>alias.get(id)||id,fl=a=>a.map(v=>Math.round(v*100)/100);
 const mpEl=document.createElement('div');mpEl.id='mp';
-mpEl.innerHTML='<div id="mptabs"><button id="tabLobby" class="on">Lobby</button><button id="tabNames">Names and codes</button></div><div id="paneLobby"><div id="mpstat">Connecting...</div><small>Public lobby by default, or enter a private code on the Names and codes tab (up to 10 players per room).</small><br>Game mode <select id="gm"><option value="free">Casual</option><option value="tag">Tag</option></select><div id="gmnote"></div><button id="micbtn"></button><button id="hearbtn"></button><button id="sfxbtn"></button></div><div id="paneNames" style="display:none"><b>Your name</b><br><input id="mpname" maxlength="14"><br><small>Shows on your chest.</small><br><br><b>Private code</b><br><input id="codein" maxlength="16" placeholder="room code"><br><button id="codego">Join</button> <button id="codepub">Public lobby</button><div id="codestat">Now in: Public lobby</div><small>Friends who type the same code play together.</small><br><br><b>Account</b><br><div id="acctStat">Sign up for a chance to get exclusive cosmetics!</div><div id="acctForm"><input id="acctEmail" style="display:none" type="email" autocomplete="email" placeholder="email"><input id="acctPass" style="display:none" type="password" autocomplete="current-password" placeholder="password"><button id="acctIn" style="display:none">Sign in</button><button id="acctUp" style="display:none">Sign up</button><button id="acctDiscord">Discord</button><button id="acctGoogle">Google</button></div><button id="acctOut" style="display:none">Sign out</button><small>Sign up to get a chance at exclusive cosmetics.</small></div>';
+mpEl.innerHTML='<div id="mptabs"><button id="tabLobby" class="on">Lobby</button><button id="tabNames">Names and codes</button></div><div id="paneLobby"><div id="mpstat">Connecting...</div><small>Public lobby by default, or enter a private code on the Names and codes tab (up to 10 players per room).</small><br>Game mode <select id="gm"><option value="free">Casual</option><option value="tag">Infection</option><option value="freeze">Freeze Tag</option></select><div id="gmnote"></div><button id="micbtn"></button><button id="hearbtn"></button><button id="sfxbtn"></button></div><div id="paneNames" style="display:none"><b>Your name</b><br><input id="mpname" maxlength="14"><br><small>Shows on your chest.</small><br><br><b>Private code</b><br><input id="codein" maxlength="16" placeholder="room code"><br><button id="codego">Join</button> <button id="codepub">Public lobby</button><div id="codestat">Now in: Public lobby</div><small>Friends who type the same code play together.</small><br><br><b>Account</b><br><div id="acctStat">Sign up for a chance to get exclusive cosmetics!</div><div id="acctForm"><input id="acctEmail" style="display:none" type="email" autocomplete="email" placeholder="email"><input id="acctPass" style="display:none" type="password" autocomplete="current-password" placeholder="password"><button id="acctIn" style="display:none">Sign in</button><button id="acctUp" style="display:none">Sign up</button><button id="acctDiscord">Discord</button><button id="acctGoogle">Google</button></div><button id="acctOut" style="display:none">Sign out</button><small>Sign up to get a chance at exclusive cosmetics.</small></div>';
 $('help').appendChild(mpEl);['click','mousedown'].forEach(ev=>mpEl.addEventListener(ev,e=>e.stopPropagation()));
 // ---- name filter: blocks slurs, hate and sexual words, including leetspeak / spacing / lookalike-letter tricks ----
 // Used for YOUR name (desktop box and VR keyboard) AND for every name received from other players, so a modded client can't push one through.
@@ -1714,7 +1714,7 @@ function onData(id0,d){
     else{ // public lobby full: move on to the next public lobby (it gets its own code)
       pubSlot=pubSlot%PUB_SLOTS+1;pubCode='';HOST_ID=roomId('');alias.clear();
       voiceCalls.forEach(v=>{try{v.call.close()}catch(e){}});voiceCalls.clear();
-      Object.assign(game,{ls:false,mode:'free',phase:'wait',winner:null,msg:'',hsEnd:0,overAt:0,modeLock:0});game.tagged.clear();game.eliminated.clear();refreshGM();
+      Object.assign(game,{ls:false,mode:'free',phase:'wait',winner:null,msg:'',hsEnd:0,overAt:0,modeLock:0});game.tagged.clear();game.eliminated.clear();game.frozen.clear();refreshGM();
       paintCode();setStat('Lobby full, finding another public lobby...');retryJoin(300)}}
   else if(d.t==='s'){
     if(!finiteArr(d.p,3)||!finiteArr(d.h,6))return; // ignore malformed packets instead of crashing the render loop
@@ -1845,7 +1845,7 @@ function switchRoom(code){
   clearTimeout(joinTimer);resetNet();alias.clear();
   voiceCalls.forEach(v=>{try{v.call.close()}catch(e){}});voiceCalls.clear();
   HOST_ID=roomId(code);
-  Object.assign(game,{ls:false,mode:'free',phase:'wait',winner:null,msg:'',hsEnd:0,overAt:0,modeLock:0});game.tagged.clear();game.eliminated.clear();refreshGM();
+  Object.assign(game,{ls:false,mode:'free',phase:'wait',winner:null,msg:'',hsEnd:0,overAt:0,modeLock:0});game.tagged.clear();game.eliminated.clear();game.frozen.clear();refreshGM();
   paintCode();setStat('Connecting to '+lobbyLabel()+'...');joinLobby();
 }
 // ---------- start code: start the game in your private lobby instead of a public one ----------
@@ -2312,24 +2312,35 @@ function handHit(k,speed){if(P.ht[k])return;P.ht[k]=true;const n=performance.now
 function landSfx(v){const n=performance.now();if(n-lastLand<250)return;lastLand=n;sfxThump(Math.min(1,v/12),0.6)}
 function whooshSfx(speed){const n=performance.now();if(speed<3.5||n-lastWhoosh<200)return;lastWhoosh=n;sfxWhoosh(Math.min(1,speed/10))}
 
-// ---------- game modes: host chooses Casual or Tag. 1-3 players: classic tag; 4+ players: infection tag ----------
+// ---------- game modes: host chooses Casual, Infection or Freeze Tag. Infection: 1-3 players = classic tag, 4+ = infection. Freeze Tag needs 3+ players ----------
 const TAG_DIST=1.3,HAND_TAG=0.65,HEAD_START=5000,OVER_TIME=6000;
-const game={ls:false,mode:'free',phase:'wait',tagged:new Set(),eliminated:new Set(),winner:null,msg:'',hsEnd:0,overAt:0,syncT:0,modeLock:0};
+const game={ls:false,mode:'free',phase:'wait',tagged:new Set(),eliminated:new Set(),frozen:new Set(),winner:null,msg:'',hsEnd:0,overAt:0,syncT:0,modeLock:0};
 game.roster=null; // host only: who was here on the last tick, so late joiners can be spotted
 const MODE_COOLDOWN=5*60*1000; // after the host changes the game mode, it can't be changed again for 5 minutes
 const modeLeft=()=>Math.max(0,Math.ceil((game.modeLock-performance.now())/1000)),fmtT=t=>Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
 const INFECT_MIN=4; // more than 3 players = infection tag, 3 or fewer = classic tag
-const infectionMode=()=>game.ls; // the host re-checks the player count every tick (see hostTick), so this switches live
+const FREEZE_MIN=3,UNFREEZE_GRACE=2000; // Freeze Tag needs a freezer, a runner to get frozen and a runner to unfreeze them. A freshly unfrozen player can't be re-frozen for 2s
+const freezerCount=n=>Math.max(1,Math.ceil(n/5)); // 3-5 players = 1 freezer, 6-10 = 2
+game.grace=new Map(); // host only: player id -> time until they can't be frozen again
+const MODE_NAMES={free:'CASUAL',tag:'INFECTION',freeze:'FREEZE TAG'};
+const modeName=()=>MODE_NAMES[game.mode]||'CASUAL';
+const infectionMode=()=>game.ls;
+const freezeMode=()=>game.mode==='freeze'; // the host re-checks the player count every tick (see hostTick), so this switches live
 const myId=()=>net&&net.peer?net.peer.id:null,isHost=()=>!!(net&&net.host)||amBanned(); // banned accounts are offline (net=null) but still own their solo session, so game mode keeps working
 const allIds=()=>{const a=[];if(myId())a.push(myId());remotes.forEach((r,id)=>a.push(id));return a};
-function gameState(extra){return Object.assign({t:'g',ls:game.ls,mode:game.mode,phase:game.phase,tagged:[...game.tagged],eliminated:[...game.eliminated],winner:game.winner,msg:game.msg,hs:Math.max(0,game.hsEnd-performance.now()),ml:Math.max(0,game.modeLock-performance.now())},extra||{})}
+const canFreeze=()=>allIds().length>=FREEZE_MIN;
+// frozen = body locked in place (head + hands still move). Stays locked until a free runner tags you.
+const frzMe=()=>game.mode==='freeze'&&game.phase!=='wait'&&game.frozen.has(myId());
+const frz={on:false,pos:V()};
+function frzSync(){const f=frzMe();if(f&&!frz.on){frz.on=true;frz.pos.copy(P.pos)}else if(!f)frz.on=false;return f}
+function gameState(extra){return Object.assign({t:'g',ls:game.ls,mode:game.mode,phase:game.phase,tagged:[...game.tagged],eliminated:[...game.eliminated],frozen:[...game.frozen],winner:game.winner,msg:game.msg,hs:Math.max(0,game.hsEnd-performance.now()),ml:Math.max(0,game.modeLock-performance.now())},extra||{})}
 function sendGame(extra){netSend(gameState(extra));if(extra&&extra.ev)gameEvent(extra.ev,extra.v);refreshGM()}
 function applyGame(d){
   if(net&&net.host)return;
   game.roster=null; // if you take over as host, start from whoever is here
   const ids=a=>new Set((Array.isArray(a)?a:[]).filter(x=>typeof x==='string'));
-  game.ls=!!d.ls;game.mode=d.mode==='tag'?'tag':'free';game.phase=['wait','play','over'].includes(d.phase)?d.phase:'wait';
-  game.tagged=ids(d.tagged);game.eliminated=ids(d.eliminated);game.winner=typeof d.winner==='string'?d.winner:null;game.msg=typeof d.msg==='string'?d.msg.slice(0,80):'';
+  game.ls=!!d.ls;game.mode=d.mode==='tag'||d.mode==='freeze'?d.mode:'free';game.phase=['wait','play','over'].includes(d.phase)?d.phase:'wait';
+  game.tagged=ids(d.tagged);game.eliminated=ids(d.eliminated);game.frozen=ids(d.frozen);game.winner=typeof d.winner==='string'?d.winner:null;game.msg=typeof d.msg==='string'?d.msg.slice(0,80):'';
   if(Number.isFinite(d.hs))game.hsEnd=performance.now()+d.hs;
   if(Number.isFinite(d.ml))game.modeLock=performance.now()+Math.max(0,Math.min(d.ml,MODE_COOLDOWN));
   if(d.ev)gameEvent(d.ev,d.v);refreshGM();
@@ -2337,10 +2348,19 @@ function applyGame(d){
 function buzz(){[0,1].forEach(k=>{try{pulse(byHand[k]&&byHand[k].gp)}catch(e){}})}
 function gameEvent(ev,v){
   if(ev==='tag'){const me=myId(),r=remotes.get(v);sfxTag(v===me?1:(r?distGain(r.pos):0.4));if(v===me)buzz()}
+  else if(ev==='thaw'){const me=myId();if(v===me||remotes.has(v)){sfxJoin();if(v===me)buzz()}}
   else if(ev==='start')sfxStart();else if(ev==='over')sfxOver();else if(ev==='mode')sfxClick();
 }
 function startRound(){
   const ids=allIds();
+  if(freezeMode()){
+    game.frozen.clear();game.eliminated.clear();game.ls=false;
+    if(ids.length<FREEZE_MIN){game.phase='wait';game.tagged.clear();game.winner=null;game.msg='';sendGame();return}
+    const pool=ids.slice(),pick=new Set(),n=freezerCount(ids.length);
+    while(pick.size<n&&pool.length)pick.add(pool.splice(Math.floor(Math.random()*pool.length),1)[0]);
+    game.tagged=pick;game.winner=null;game.phase='play';game.hsEnd=performance.now()+HEAD_START;game.roster=new Set(ids);game.grace=new Map();
+    sendGame({ev:'start'});return;
+  }
   if(ids.length<2){game.phase='wait';game.tagged.clear();game.msg='';sendGame();return}
   game.ls=ids.length>=INFECT_MIN;game.tagged=new Set([ids[Math.floor(Math.random()*ids.length)]]);game.eliminated.clear();game.winner=null;game.phase='play';game.hsEnd=performance.now()+HEAD_START;
   game.roster=new Set(ids);
@@ -2348,10 +2368,11 @@ function startRound(){
 }
 function hostSetMode(m){
   if(!isHost()||m===game.mode)return;
+  if(m==='freeze'&&!canFreeze()){sfxClick();refreshGM();return} // Freeze Tag needs 3+ players
   if(modeLeft()>0){sfxClick();refreshGM();return} // cooldown still running
   game.modeLock=performance.now()+MODE_COOLDOWN;
-  game.mode=m;game.tagged.clear();game.eliminated.clear();game.winner=null;game.phase='wait';game.msg='';
-  if(m==='tag'&&allIds().length>=2)startRound();else sendGame({ev:'mode'});
+  game.mode=m;game.tagged.clear();game.eliminated.clear();game.frozen.clear();game.ls=false;game.winner=null;game.phase='wait';game.msg='';
+  if(m==='tag'&&allIds().length>=2)startRound();else if(m==='freeze'&&canFreeze())startRound();else sendGame({ev:'mode'});
 }
 function playersInfo(){
   const w=k=>P.g.rig.wrist[k].getWorldPosition(V()),me={id:myId(),pos:P.g.group.position.clone(),hands:[w(0),w(1)]};
@@ -2359,6 +2380,7 @@ function playersInfo(){
 }
 function hostTick(dt){
   game.syncT-=dt;if(game.syncT<=0){game.syncT=2;netSend(gameState())}   // re-broadcast now and then so nobody gets stuck out of sync
+  if(game.mode==='freeze'){freezeTick();return}
   if(game.mode!=='tag')return;
   const ids=allIds(),now=performance.now();
   [...game.tagged].forEach(id=>{if(!ids.includes(id))game.tagged.delete(id)});
@@ -2403,8 +2425,45 @@ function hostTick(dt){
     }
   }
 }
-// tagged look: pulsing shades of red (same idea as the rainbow fur, but red)
-function redTick(g,t){g.furMats.forEach((m,i)=>{const w=0.5+0.5*Math.sin(t*3+i*0.8);m.color.setHSL(0.005+0.015*w,0.9,0.22+0.3*w)})}
+
+// Freeze Tag (host only): freezers freeze runners on touch, free runners unfreeze frozen runners on touch. Round ends when every runner is frozen.
+function freezeTick(){
+  const ids=allIds(),now=performance.now();
+  [...game.tagged].forEach(id=>{if(!ids.includes(id))game.tagged.delete(id)});
+  [...game.frozen].forEach(id=>{if(!ids.includes(id))game.frozen.delete(id)});
+  if(ids.length<FREEZE_MIN){ // not enough players (someone left): wait for more
+    if(game.phase!=='wait'||game.tagged.size||game.frozen.size){game.phase='wait';game.tagged.clear();game.frozen.clear();game.winner=null;game.msg='';sendGame()}
+    return;
+  }
+  if(game.phase==='wait'){startRound();return}
+  if(game.phase==='over'){if(now>game.overAt)startRound();return}
+  const runners=ids.filter(id=>!game.tagged.has(id));
+  if(game.tagged.size===0||runners.length===0){startRound();return} // the freezer left: new round
+  const everyoneFrozen=()=>runners.every(id=>game.frozen.has(id));
+  const endRound=()=>{game.winner=null;game.phase='over';game.msg='Everyone is frozen!';game.overAt=now+OVER_TIME;sendGame({ev:'over'})};
+  if(everyoneFrozen()){endRound();return}
+  if(now<game.hsEnd)return; // head start for the runners
+  const pl=playersInfo();
+  const touch=(a,b)=>a.pos.distanceTo(b.pos)<TAG_DIST||a.hands.some(h=>h.distanceTo(b.pos)<HAND_TAG);
+  // freezers freeze runners
+  for(const a of pl){if(!game.tagged.has(a.id))continue;
+    for(const b of pl){
+      if(game.tagged.has(b.id)||game.frozen.has(b.id))continue;
+      if((game.grace.get(b.id)||0)>now)continue; // just got unfrozen
+      if(touch(a,b)){game.frozen.add(b.id);sendGame({ev:'tag',v:b.id});if(everyoneFrozen())endRound();return}
+    }}
+  // free runners unfreeze frozen runners
+  for(const a of pl){if(game.tagged.has(a.id)||game.frozen.has(a.id))continue;
+    for(const b of pl){
+      if(!game.frozen.has(b.id))continue;
+      if(touch(a,b)){game.frozen.delete(b.id);game.grace.set(b.id,now+UNFREEZE_GRACE);sendGame({ev:'thaw',v:b.id});return}
+    }}
+}
+// tagged look: pulsing shades of red (same idea as the rainbow fur, but red). Freeze Tag: freezer pulses calm blue, frozen players go icy
+function redTick(g,t){const k=g.tg;g.furMats.forEach((m,i)=>{
+  if(k==='b'){const w=0.5+0.5*Math.sin(t*2+i*0.8);m.color.setHSL(0.56+0.05*w,0.85,0.28+0.3*w)} // freezer: calm pulsing shades of blue
+  else if(k==='i'){const w=0.5+0.5*Math.sin(t*1.5+i*0.8);m.color.setHSL(0.52,0.55,0.8+0.07*w)} // frozen: pale ice
+  else{const w=0.5+0.5*Math.sin(t*3+i*0.8);m.color.setHSL(0.005+0.015*w,0.9,0.22+0.3*w)}})}
 function setTaggedLook(g,on){
   g.tg=on;
   g.furMats.forEach((m,i)=>{
@@ -2415,7 +2474,10 @@ function setTaggedLook(g,on){
   if(on)redTick(g,performance.now()/1000);
 }
 function applyLooks(){
-  const on=id=>game.mode==='tag'&&game.phase!=='wait'&&(game.tagged.has(id)||game.eliminated.has(id));
+  const on=id=>{if(game.phase==='wait')return false;
+    if(game.mode==='tag')return (game.tagged.has(id)||game.eliminated.has(id))?'r':false;
+    if(game.mode==='freeze')return game.tagged.has(id)?'b':game.frozen.has(id)?'i':false;
+    return false};
   const w=on(myId());if(P.g.tg!==w)setTaggedLook(P.g,w);
   remotes.forEach((r,id)=>{const x=on(id);if(r.g.tg!==x)setTaggedLook(r.g,x)});
 }
@@ -2426,6 +2488,15 @@ const hudPlane=new THREE.Mesh(new THREE.PlaneGeometry(0.64,0.1),new THREE.MeshBa
 hudPlane.position.set(0,0.3,-1.2);hudPlane.renderOrder=20;hudPlane.visible=false;cam.add(hudPlane);
 let hudTxt='';
 function hudText(){
+  if(game.mode==='freeze'){
+    const me=myId();
+    if(game.phase==='wait')return 'FREEZE TAG: needs 3 players...';
+    if(game.phase==='over')return 'Everyone is frozen! New round soon...';
+    if(game.tagged.has(me))return game.hsEnd>performance.now()?"YOU'RE THE FREEZER! Get ready...":'FREEZE everyone!';
+    if(game.frozen.has(me))return 'FROZEN! Wait for a friend to tag you';
+    const free=allIds().filter(id=>!game.tagged.has(id)&&!game.frozen.has(id)).length;
+    return 'RUN! Unfreeze friends ('+free+' free)';
+  }
   if(game.mode!=='tag')return '';
   const me=myId(),tg=game.tagged.has(me),left=allIds().length-game.tagged.size-game.eliminated.size;
   if(game.phase==='wait')return 'TAG: waiting for more players...';
@@ -2434,10 +2505,14 @@ function hudText(){
   return infectionMode()?'RUN! Stay untagged ('+left+' left)':"RUN! Avoid the player who is IT!";
 }
 function hudTick(){
-  const tx=hudText(),tg=game.mode==='tag'&&game.phase==='play'&&game.tagged.has(myId());
-  if(tx!==hudTxt){
-    hudTxt=tx;$('state').textContent=tx;$('state').style.color=tg?'#ff6b6b':'#fff';
-    hudCx.clearRect(0,0,640,100);if(tx){hudCx.fillStyle='rgba(0,0,0,.65)';hudCx.fillRect(0,0,640,100);hudCx.fillStyle=tg?'#ff6b6b':'#fff';hudCx.font='34px "Press Start 2P", Pixelify, WebTag, sans-serif';hudCx.textAlign='center';hudCx.fillText(tx,320,62,600)}
+  const tx=hudText(),me=myId();let col='#fff';
+  if(game.phase==='play'){
+    if(game.mode==='tag'&&game.tagged.has(me))col='#ff6b6b';
+    else if(game.mode==='freeze')col=game.tagged.has(me)?'#6ec6ff':game.frozen.has(me)?'#bfe9ff':'#fff';
+  }
+  if(tx+'|'+col!==hudTxt){
+    hudTxt=tx+'|'+col;$('state').textContent=tx;$('state').style.color=col;
+    hudCx.clearRect(0,0,640,100);if(tx){hudCx.fillStyle='rgba(0,0,0,.65)';hudCx.fillRect(0,0,640,100);hudCx.fillStyle=col;hudCx.font='34px "Press Start 2P", Pixelify, WebTag, sans-serif';hudCx.textAlign='center';hudCx.fillText(tx,320,62,600)}
     hudTex.needsUpdate=true;
   }
   hudPlane.visible=renderer.xr.isPresenting&&!!tx;
@@ -2453,7 +2528,9 @@ function warnTick(dt){if(warnT>0)warnT-=dt;warnPlane.visible=renderer.xr.isPrese
 function gameTick(dt){if(net&&net.host)hostTick(dt);applyLooks();hudTick();warnTick(dt)}
 // host-only mode picker (desktop panel)
 const gmSel=$('gm');
-function refreshGM(){gmSel.value=game.mode;gmSel.disabled=!isHost()||modeLeft()>0;$('gmnote').textContent=isHost()?(modeLeft()>0?'Mode can be changed again in '+fmtT(modeLeft())+'.':'Host controls: Casual or Tag. Tag uses classic tag with 1-3 players and infection tag with 4 or more.'):'Only the host can change the game mode.'}
+function refreshGM(){
+  const fo=gmSel.querySelector('option[value="freeze"]'),ok=canFreeze();if(fo){fo.hidden=!ok;fo.disabled=!ok} // Freeze Tag only shows up with 3+ players
+  gmSel.value=game.mode;gmSel.disabled=!isHost()||modeLeft()>0;$('gmnote').textContent=isHost()?(modeLeft()>0?'Mode can be changed again in '+fmtT(modeLeft())+'.':'Host controls: Casual, Infection'+(ok?' or Freeze Tag':'')+'. Infection plays as classic tag with 1-3 players and infection tag with 4 or more. Freeze Tag needs 3+ players.'):'Only the host can change the game mode.'}
 gmSel.addEventListener('change',()=>{if(isHost())hostSetMode(gmSel.value);else refreshGM()});
 setInterval(refreshGM,700);refreshGM();
 
@@ -2715,6 +2792,7 @@ function stepPlayer(dt){
       if(cr.gy>0.7&&P.vel.length()<1.5&&P.jumpT<=0)P.vel.set(0,0,0)}} // come to rest on ground instead of creeping down slopes
   if(Math.abs(P.pos.x)>68){P.pos.x=Math.sign(P.pos.x)*68;P.vel.x=0}
   if(Math.abs(P.pos.z)>68){P.pos.z=Math.sign(P.pos.z)*68;P.vel.z=0}
+  if(frzSync()){P.pos.copy(frz.pos);P.vel.set(0,0,0);P.hist=[];P.was=false} // Freeze Tag: frozen = body locked in place, head + hands still move
   P.g.group.position.copy(P.pos);P.g.group.updateMatrixWorld(true);
   // Desktop head tracking: mirror PC camera pitch in first person only. Third person keeps the head neutral.
   // netHeadPitch is sent with the player state so every other player sees the same head movement.
@@ -2827,6 +2905,7 @@ function stepVR(dt){
     {const sp=P.vel.length(),cap=60*SIZE;if(sp>cap)P.vel.multiplyScalar(cap/sp)}
     mv.copy(P.vel).multiplyScalar(dt);
   }
+  if(frzSync()){mv.set(0,0,0);P.vel.set(0,0,0);P.hist=[];touching=false} // Freeze Tag: no locomotion while frozen (head + hands still move)
   P.was=touching;
   _contacts.length=0;
   {const bp=pb.clone();moveBodyAt(bp,mv.x,mv.y,mv.z,Rs,_contacts);mv.copy(bp).sub(pb)}
@@ -3055,13 +3134,14 @@ function cosBtnsFor(){ // non-owner accounts: one button per role they hold (mod
   return COS_BTNS.slice(0,-1).concat(b)}
 const COS_BTNS_OWN=COS_BTNS.slice(0,-1).concat([{id:'back',x:40,y:420,w:136,h:44},{id:'stick',x:184,y:420,w:136,h:44},{id:'ostick',x:328,y:420,w:144,h:44},{id:'obadge',x:40,y:470,w:212,h:44},{id:'ccbadge',x:260,y:470,w:212,h:44}]); // owners own every exclusive cosmetic: stick, Owner stick, Owner badge and CC badge (second row)
 const MOCAP_BTNS=[{id:'mc_rec',x:40,y:84,w:432,h:56},{id:'mc_exp',x:40,y:148,w:432,h:56},{id:'mc_clr',x:40,y:212,w:432,h:56},{id:'mc_map',x:40,y:276,w:432,h:56},{id:'mc_pl',x:40,y:340,w:432,h:56},{id:'back',x:40,y:408,w:432,h:44}];
+const MODE_BTNS=[{id:'gm_free',x:40,y:84,w:432,h:56},{id:'gm_tag',x:40,y:148,w:432,h:56},{id:'gm_freeze',x:40,y:212,w:432,h:56},{id:'back',x:40,y:288,w:432,h:44}]; // game mode picker (host, 3+ players)
 const NAMES_BASE=[{id:'nm_name',x:40,y:66,w:432,h:46},{id:'nm_code',x:40,y:118,w:432,h:46},{id:'nm_pub',x:40,y:170,w:432,h:46},{id:'nm_start',x:40,y:222,w:432,h:46}],NAMES_BACK={id:'back',x:40,y:488,w:432,h:44};
 const NAMES_IN=NAMES_BASE.concat([{id:'nm_dc',x:40,y:350,w:212,h:48},{id:'nm_gg',x:260,y:350,w:212,h:48},{...NAMES_BACK,y:420}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
 const namesBtns=()=>myUid?NAMES_OUT:NAMES_IN;
 const _shirtBtnCache=new WeakMap();
 const SHIRT_BTN={id:'shirt',x:33,y:84+Math.ceil(hatDefs.length/7)*66+2,w:218,h:36},MIC_BTN={id:'cmic',x:259,y:SHIRT_BTN.y,w:218,h:36}; // Shirt toggle: a normal wardrobe item, right under the hat thumbnails
 function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){r=[SHIRT_BTN,MIC_BTN].concat(a);_shirtBtnCache.set(a,r)}return r}
-let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='names'?namesBtns():mainBtns();
+let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='modes'?MODE_BTNS:menuPage==='names'?namesBtns():mainBtns();
 let menuHover=-1,menuDrawKey='',menuOpen=false,mPrevReq=false,mArm=false;const mPrevTrig=[false,false];
 function rr(x,y,w,h,r){menuCx.beginPath();menuCx.moveTo(x+r,y);menuCx.arcTo(x+w,y,x+w,y+h,r);menuCx.arcTo(x+w,y+h,x,y+h,r);menuCx.arcTo(x,y+h,x,y,r);menuCx.arcTo(x,y,x+w,y,r);menuCx.closePath()}
 // little pictures of each hat for the cosmetics page (drawn once per hat+color by a tiny separate renderer)
@@ -3088,11 +3168,11 @@ function hatThumb(hi,ci){
   return c;
 }
 function drawMenu(){
-  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel();
+  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel()+'|'+canFreeze();
   if(key===menuDrawKey)return;menuDrawKey=key;
   const x=menuCx;x.clearRect(0,0,MW,MH);
   x.fillStyle='rgba(0,0,0,.88)';rr(0,0,MW,MH,28);x.fill();
-  x.fillStyle='#fff';x.font='30px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText(menuPage==='cos'?'COSMETICS':menuPage==='mocap'?'MOCAP':menuPage==='names'?'NAMES AND CODES':'MENU',MW/2,43);
+  x.fillStyle='#fff';x.font='30px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText(menuPage==='cos'?'COSMETICS':menuPage==='mocap'?'MOCAP':menuPage==='modes'?'GAME MODE':menuPage==='names'?'NAMES AND CODES':'MENU',MW/2,43);
   if(menuPage==='cos'){
     const hb=menuBtns()[menuHover],hovHat=hb&&hb.id.startsWith('hat:')?+hb.id.slice(4):cos.hat;
     x.fillStyle='#ccc';x.font='18px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';
@@ -3153,6 +3233,22 @@ function drawMenu(){
     x.fillStyle='#ccc';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(sessAway?'Account opened on another device':myUid?('Signed in: '+(acctLabel||'account')):(vrAcct.msg||'Sign in with Discord or Google'),MW/2,325,MW-30);
     menuTex.needsUpdate=true;return;
   }
+  if(menuPage==='modes'){
+    x.textAlign='center';
+    menuBtns().forEach((b,i)=>{
+      let col='#555',txt='< Back',fg='#fff',dim=false;
+      const mid=b.id==='gm_free'?'free':b.id==='gm_tag'?'tag':b.id==='gm_freeze'?'freeze':null;
+      if(mid){const cur=game.mode===mid;col=cur?'#3ecf6a':(isHost()?'#b45309':'#444');fg=cur?'#000':'#fff';txt=MODE_NAMES[mid]+(cur?' (ON)':'');dim=!cur&&(!isHost()||modeLeft()>0||(mid==='freeze'&&!canFreeze()))}
+      x.globalAlpha=dim?0.4:1;x.fillStyle=col;rr(b.x,b.y,b.w,b.h,12);x.fill();
+      if(i===menuHover){x.strokeStyle='#fff';x.lineWidth=4;rr(b.x,b.y,b.w,b.h,12);x.stroke()}
+      x.fillStyle=fg;x.font='21px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(txt,b.x+b.w/2,b.y+b.h/2+7,b.w-16);x.globalAlpha=1;
+    });
+    x.fillStyle='#ffd54a';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';
+    x.fillText(isHost()?(modeLeft()?'Can change again in '+fmtT(modeLeft()):'Pick a game mode'):'Only the host can change it',MW/2,370,MW-40);
+    x.fillStyle='#aaa';x.font='14px "Press Start 2P", Pixelify, WebTag, sans-serif';
+    x.fillText('Freeze Tag needs 3+ players',MW/2,400,MW-20);
+    menuTex.needsUpdate=true;return;
+  }
   if(menuPage==='mocap'){
     x.textAlign='center';
     menuBtns().forEach((b,i)=>{
@@ -3178,7 +3274,7 @@ function drawMenu(){
     else if(b.id==='hear'){col=hearOn?'#3ecf6a':'#d9534f';fg=hearOn?'#000':'#fff';txt='Hear others: '+(hearOn?'ON':'OFF')}
     else if(b.id==='sfx'){col=sfxOn?'#3ecf6a':'#d9534f';fg=sfxOn?'#000':'#fff';txt='Sounds: '+(sfxOn?'ON':'OFF')}
     else if(b.id==='turn'){col=turnMode?'#3b82f6':'#666';txt='Turning: '+TURN_NAMES[turnMode]}
-    else if(b.id==='mode'){col=isHost()?'#b45309':'#444';txt='Game mode: '+(game.mode==='tag'?'TAG':'CASUAL')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)')}
+    else if(b.id==='mode'){col=isHost()?'#b45309':'#444';txt='Game mode: '+modeName()+(isHost()&&canFreeze()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)')}
     else if(b.id==='cam'){col='#8b5cf6';txt='Bring camera to me'}
     else if(b.id==='cos'){col='#db2777';txt='Cosmetics  >'}
     else if(b.id==='names'){col='#7c3aed';txt='Names and codes  >'}
@@ -3210,7 +3306,8 @@ function menuClick(id){
   else if(id==='hear')setHear(!hearOn);
   else if(id==='sfx'){setSfx(!sfxOn);if(sfxOn)sfxClick()}
   else if(id==='turn'){turnMode=(turnMode+1)%3;vrSnap=false;try{localStorage.setItem('monkeTurn',turnMode)}catch(e){}}
-  else if(id==='mode'){if(isHost())hostSetMode(game.mode==='tag'?'free':'tag')}
+  else if(id==='mode'){if(isHost()){if(canFreeze()){menuPage='modes';menuHover=-1;menuDrawKey=''}else hostSetMode(game.mode==='free'?'tag':'free')}} // 3+ players: pick from a menu
+  else if(id==='gm_free'||id==='gm_tag'||id==='gm_freeze'){if(isHost()){const m=id==='gm_free'?'free':id==='gm_tag'?'tag':'freeze';hostSetMode(m);if(game.mode===m){menuPage='main';menuHover=-1;menuDrawKey=''}}}
   else if(id==='cam'){camBring();setMenu(false)}
   else if(id==='cos'){menuPage='cos';menuHover=-1;menuDrawKey=''}
   else if(id==='shirt'){cos.shirt=cos.shirt?0:1;wearHat()}
@@ -3449,13 +3546,14 @@ LB.tx=new THREE.CanvasTexture(LB.cv);LB.tx.colorSpace=THREE.SRGBColorSpace;
     MapCol.addTriangles(new Float32Array(arr));
   }
 }
-const lbIt=id=>game.mode==='tag'&&game.phase!=='wait'&&(game.tagged.has(id)||game.eliminated.has(id));
+const lbIt=id=>(game.mode==='tag'||game.mode==='freeze')&&game.phase!=='wait'&&(game.tagged.has(id)||game.eliminated.has(id));
+const lbFz=id=>game.mode==='freeze'&&game.phase!=='wait'&&game.frozen.has(id);
 const lbFur=v=>'#'+((typeof v==='number'&&v>=0?v:FUR_ORIG)&0xffffff).toString(16).padStart(6,'0');
 function lbRows(){
   // rows are listed in join order (the lobby's join number, 0 = first in), so you only show first if you really joined first
   const sq=v=>Number.isFinite(v)?v:9999;
-  const rows=[{id:null,name:myName(),fur:cos.fur,me:true,it:lbIt(myId()),talk:myTalking,seq:sq(net&&net.seq)},
-    ...[...remotes].slice(0,MAX_PLAYERS-1).map(([id,r])=>{const v=voiceCalls.get(id);return{id,name:r.name||'Monke',fur:r.g.fur,it:lbIt(id),talk:!!(v&&v.talking&&!mutedIds.has(id)),seq:sq(r.seq)}})];
+  const rows=[{id:null,name:myName(),fur:cos.fur,me:true,it:lbIt(myId()),fz:lbFz(myId()),talk:myTalking,seq:sq(net&&net.seq)},
+    ...[...remotes].slice(0,MAX_PLAYERS-1).map(([id,r])=>{const v=voiceCalls.get(id);return{id,name:r.name||'Monke',fur:r.g.fur,it:lbIt(id),fz:lbFz(id),talk:!!(v&&v.talking&&!mutedIds.has(id)),seq:sq(r.seq)}})];
   return rows.map((r,i)=>[r,i]).sort((a,b)=>a[0].seq-b[0].seq||a[1]-b[1]).map(x=>x[0]); // ties keep their old order
 }
 function lbSpeaker(x,cx,cy){ // speaker cone + two sound waves, drawn with canvas paths
@@ -3466,7 +3564,7 @@ function lbSpeaker(x,cx,cy){ // speaker cone + two sound waves, drawn with canva
 }
 function lbDraw(out){ // out = a spare canvas for the mocap export: same board, no mute column
   const rows=lbRows();
-  const sig=(amBanned()?'BAN':'ok')+(roomCode?'P':pubCode)+'|'+game.mode+'|'+LB.hover+'|'+rows.map(r=>r.name+':'+r.fur+':'+r.it+':'+(r.id&&mutedIds.has(r.id)?1:0)+':'+(r.talk?1:0)).join(',');
+  const sig=(amBanned()?'BAN':'ok')+(roomCode?'P':pubCode)+'|'+game.mode+'|'+LB.hover+'|'+rows.map(r=>r.name+':'+r.fur+':'+r.it+':'+(r.fz?1:0)+':'+(r.id&&mutedIds.has(r.id)?1:0)+':'+(r.talk?1:0)).join(',');
   if(!out){if(sig===LB.sig)return;LB.sig=sig}
   const x=out?out.getContext('2d'):LB.cx;x.clearRect(0,0,LB_W,LB_H);
   if(amBanned()){ // banned: red board with BANNED all over it, nothing else
@@ -3480,7 +3578,7 @@ function lbDraw(out){ // out = a spare canvas for the mocap export: same board, 
   x.fillStyle='#0d4f18';x.fillRect(0,0,LB_W,LB_H);
   x.fillStyle='#ffffff';x.font='22px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';
   x.fillText('ROOM ID: '+(roomCode?'PRIVATE':(pubCode||'...')),24,38,464);
-  x.fillText('GAME MODE: '+(game.mode==='tag'?'TAG':'CASUAL'),24,70,464);
+  x.fillText('GAME MODE: '+modeName(),24,70,464);
   x.fillStyle='#ffd54a';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';
   x.fillText('PLAYER',24,112);x.fillText('COLOR',236,112);x.textAlign='center';if(!out){x.fillText('MUTE',424,112);LB.btns=[]}
   rows.forEach((r,i)=>{
@@ -3490,7 +3588,8 @@ function lbDraw(out){ // out = a spare canvas for the mocap export: same board, 
     if(r.fur<0){const gr=x.createLinearGradient(236,0,278,0);['red','yellow','lime','cyan','blue','magenta'].forEach((c,j)=>gr.addColorStop(j/5,c));x.fillStyle=gr}else x.fillStyle=lbFur(r.fur);
     x.fillRect(236,y+5,40,30);
     if(r.talk)lbSpeaker(x,303,y+20); // little speaker icon while this player is talking
-    if(r.it){x.fillStyle='#ff6b5e';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('IT',334,y+27)}
+    if(r.it){x.fillStyle=game.mode==='freeze'?'#6ec6ff':'#ff6b5e';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('IT',334,y+27)}
+    else if(r.fz){x.fillStyle='#bfe9ff';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('ICE',322,y+26)}
     if(!r.me&&!out){ // no mute button on your own row
       const m=mutedIds.has(r.id),b={id:r.id,x:366,y:y+3,w:116,h:34};LB.btns.push(b);
       x.fillStyle=m?'#d9534f':'#d6dbc7';x.fillRect(b.x,b.y,b.w,b.h);
@@ -3751,16 +3850,16 @@ const title=document.createElement('div');title.id='pmtitle';pm.appendChild(titl
 const pages={},upds=[];
 const mk=n=>{const d=document.createElement('div');pages[n]=d;pm.appendChild(d);return d};
 const refresh=()=>upds.forEach(u=>u());
-const show=n=>{if(n==='mocap'&&!isOwner())n='main';Object.entries(pages).forEach(([k,d])=>d.style.display=k===n?'block':'none');title.textContent={main:'MENU',cos:'COSMETICS',names:'NAMES AND CODES',mocap:'MOCAP',chat:'CHAT'}[n];if(n==='chat')setTimeout(()=>chIn.focus(),0);if(n==='names'){const t=document.getElementById('tabNames');if(t)t.click()}refresh()};
+const show=n=>{if(n==='mocap'&&!isOwner())n='main';Object.entries(pages).forEach(([k,d])=>d.style.display=k===n?'block':'none');title.textContent={main:'MENU',cos:'COSMETICS',names:'NAMES AND CODES',mocap:'MOCAP',chat:'CHAT',modes:'GAME MODE'}[n];if(n==='chat')setTimeout(()=>chIn.focus(),0);if(n==='names'){const t=document.getElementById('tabNames');if(t)t.click()}refresh()};
 const btn=(pg,fn,upd)=>{const b=document.createElement('button');b.className='pmb';b.onclick=()=>{fn();refresh()};pg.appendChild(b);upds.push(()=>{const r=upd();b.textContent=r[0];b.style.background=r[1];b.style.color=r[2]||'#fff';b.style.opacity=r[3]?.45:1});return b};
 const onoff=(v,t,x)=>[t+': '+(v?'ON':'OFF')+(x||''),v?'#3ecf6a':'#d9534f',v?'#000':'#fff'];
 const resume=()=>renderer.domElement.requestPointerLock();
-const main=mk('main'),cp=mk('cos'),np=mk('names'),mp=mk('mocap'),chp=mk('chat');
+const main=mk('main'),cp=mk('cos'),np=mk('names'),mp=mk('mocap'),chp=mk('chat'),mdp=mk('modes');
 const back=pg=>btn(pg,()=>show('main'),()=>['< Back','#555']);
 btn(main,()=>setMic(!micOn),()=>onoff(micOn,'Mic',micOn&&micOK===false?' (no mic)':''));
 btn(main,()=>setHear(!hearOn),()=>onoff(hearOn,'Hear others'));
 btn(main,()=>{setSfx(!sfxOn);if(sfxOn)sfxClick()},()=>onoff(sfxOn,'Sounds'));
-btn(main,()=>{if(isHost())hostSetMode(game.mode==='tag'?'free':'tag')},()=>['Game mode: '+(game.mode==='tag'?'TAG':'CASUAL')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)'),isHost()&&!modeLeft()?'#b45309':'#444']);
+btn(main,()=>{if(!isHost())return;if(canFreeze())show('modes');else hostSetMode(game.mode==='free'?'tag':'free')},()=>['Game mode: '+modeName()+(isHost()&&canFreeze()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)'),isHost()&&!modeLeft()?'#b45309':'#444']);
 btn(main,()=>{camBring();resume()},()=>['Bring camera to me','#8b5cf6']);
 btn(main,()=>show('cos'),()=>['Cosmetics  >','#db2777']);
 btn(main,()=>show('names'),()=>['Names and codes  >','#7c3aed']);
@@ -3770,6 +3869,9 @@ btn(main,()=>show('chat'),()=>['\u{1F4AC} Chat  >','#f59e0b','#000',amBanned()])
 gb.className='pmb';gb.style.background='#2a9df4';gb.style.color='#fff';main.appendChild(gb);
 btn(main,resume,()=>['Resume','#444']);
 const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat. Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
+back(mdp);
+[['free','CASUAL'],['tag','INFECTION'],['freeze','FREEZE TAG']].forEach(([m,nm])=>btn(mdp,()=>{if(isHost()){hostSetMode(m);if(game.mode===m)show('main')}},()=>{const cur=game.mode===m,dis=!cur&&(!isHost()||modeLeft()>0||(m==='freeze'&&!canFreeze()));return [nm+(cur?' (ON)':''),cur?'#3ecf6a':(isHost()?'#b45309':'#444'),cur?'#000':'#fff',dis]}));
+{const md=document.createElement('div');md.className='pmmsg';mdp.appendChild(md);upds.push(()=>{md.textContent=(isHost()?(modeLeft()?'Can change again in '+fmtT(modeLeft())+'. ':''):'Only the host can change the game mode. ')+'Freeze Tag needs 3+ players.'})}
 back(cp);cp.appendChild(cosEl);
 {const sb2=btn(cp,()=>setStickShow(stickOn===1?0:1),()=>onoff(stickOn===1,'Show stick'));const sb3=btn(cp,()=>setStickShow(stickOn===2?0:2),()=>onoff(stickOn===2,'Manager stick'));const sb4=btn(cp,()=>setBadgeShow(badgeOn===1?0:1),()=>onoff(badgeOn===1,'Owner badge'));const sb5=btn(cp,()=>setBadgeShow(badgeOn===2?0:2),()=>onoff(badgeOn===2,'CC badge'));upds.push(()=>{sb2.style.display=(hasRole('mod',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none';sb3.style.display=(hasRole('owner',myRoles,myRole)||hasRole('manager',myRoles,myRole))?'':'none';sb4.style.display=hasRole('owner',myRoles,myRole)?'':'none';sb5.style.display=(hasRole('cc',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none'})} // 'Show stick' for mods + owners, 'Owner stick' and 'Owner badge' for owners only, 'CC badge' for content creators and owners (owners own every exclusive cosmetic)
 back(np);np.appendChild(mpEl);
