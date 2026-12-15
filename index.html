@@ -443,7 +443,7 @@ function sbBurst(pos,dir,power=1){
 }
 function sfxTick(vol){ // a tiny piece of snow landing
   if(!sfxOK()||vol<0.02)return;const t=audioCtx.currentTime;
-  sfxNoise(t,0.035,'bandpass',4200+Math.random()*3000,2400,0.16*vol,2);
+  sfxNoise(t,0.03,'lowpass',800,300,0.04*vol,0.5);
 }
 function sbChunksTick(dt){
   if(!sbCh.m||!sbCh.n)return;
@@ -474,11 +474,9 @@ function sbChunksTick(dt){
   C.m.count=SB_CH;C.m.instanceMatrix.needsUpdate=true;
   if(!live){C.n=0;C.m.count=0}
 }
-function sfxSplat(vol,hard){ // snow break: bright crunch + low puff + a thud + little pieces scattering
-  if(!sfxOK()||vol<0.02)return;const t=audioCtx.currentTime,pr=0.85+Math.random()*0.3,hv=hard?1.4:1;
-  sfxNoise(t,0.14,'bandpass',3400*pr,1300*pr,0.5*vol*hv,0.8);sfxNoise(t,0.08,'highpass',6500,2600,0.22*vol*hv);sfxNoise(t,0.1,'lowpass',520,160,0.35*vol*hv);
-  sfxTone(t,'sine',160*pr,55,0.14,0.4*vol*hv);
-  for(let i=0;i<4;i++)sfxNoise(t+0.05+i*0.045+Math.random()*0.03,0.035,'bandpass',4200+Math.random()*3000,2400,0.14*vol*hv,2);
+function sfxSplat(vol,hard){ // snow break: one soft, muffled "pff"
+  if(!sfxOK()||vol<0.02)return;const t=audioCtx.currentTime,pr=0.9+Math.random()*0.2,hv=hard?1.25:1;
+  sfxNoise(t,0.11,'lowpass',900*pr,220,0.22*vol*hv,0.5);
 }
 function sfxHitMark(vol=1){if(!sfxOK())return;const t=audioCtx.currentTime;sfxTone(t,'triangle',1100,1100,0.07,0.28*vol);sfxTone(t+0.07,'triangle',1650,1650,0.1,0.28*vol)} // your snowball got someone
 let sbFlashEl=null,sbFlashT=0;
