@@ -365,6 +365,33 @@ if(WINTER.ON){
 const _snowP=V();
 function snowTick(tm){if(!snowU)return;cam.getWorldPosition(_snowP);snowU.uTime.value=tm;snowU.uCam.value.copy(_snowP)}
 
+// Snow can only be scooped from the map material named "Grass": true when (x,y,z) is within r metres of one of its triangles.
+let grassTris=null;const _gP=V(),_gQ=V();
+function grassNear(x,y,z,r){
+  if(!grassTris){ // built on the first scoop
+    grassTris=new Map();mapGltf.scene.updateMatrixWorld(true);
+    mapGltf.scene.traverse(o=>{
+      if(!o.isMesh)return;
+      const mats=Array.isArray(o.material)?o.material:[o.material],p=o.geometry.attributes.position,ix=o.geometry.index,n=ix?ix.count:p.count;
+      const groups=Array.isArray(o.material)?o.geometry.groups:[{start:0,count:n,materialIndex:0}];
+      for(const gr of groups){
+        if(!mats[gr.materialIndex]||mats[gr.materialIndex].name!=='Grass')continue;
+        for(let i=gr.start;i+2<Math.min(gr.start+gr.count,n);i+=3){
+          const c=j=>V().fromBufferAttribute(p,ix?ix.getX(j):j).applyMatrix4(o.matrixWorld);
+          const t=new THREE.Triangle(c(i),c(i+1),c(i+2)),x=[t.a.x,t.b.x,t.c.x],z=[t.a.z,t.b.z,t.c.z];
+          for(let gx=Math.floor(Math.min(...x)/2);gx<=Math.floor(Math.max(...x)/2);gx++)for(let gz=Math.floor(Math.min(...z)/2);gz<=Math.floor(Math.max(...z)/2);gz++){
+            const k=gx+','+gz;if(!grassTris.has(k))grassTris.set(k,[]);grassTris.get(k).push(t);
+          }
+        }
+      }
+    });
+  }
+  _gP.set(x,y,z);
+  for(let gx=Math.floor((x-r)/2);gx<=Math.floor((x+r)/2);gx++)for(let gz=Math.floor((z-r)/2);gz<=Math.floor((z+r)/2);gz++){
+    if((grassTris.get(gx+','+gz)||[]).some(t=>t.closestPointToPoint(_gP,_gQ).distanceToSquared(_gP)<=r*r))return true;
+  }
+  return false;
+}
 // ---------- SNOWBALLS (visual only: they never tag anyone) ----------
 // VR: squeeze the GRIP of a hand that is touching the ground to scoop a snowball, let go of the grip to throw it.   PC: press F near the ground to scoop, F again to throw.
 // POOL = snowballs that exist in the lobby view at once (20 = 2 per player in a full lobby of 10). When they are all used, the OLDEST FLYING one is recycled.
@@ -537,7 +564,7 @@ function snowballTick(dt){
           sbHold[k]=null;sbCool[k]=SNOWBALLS.COOL;
           sbThrowNow(b,_sbV.multiplyScalar(SNOWBALLS.THROW));
         }
-      }else if(g&&!sbPrevGrip[k]&&sbCool[k]<=0&&!menuOpen&&MapCol.near(_sbA.x,_sbA.y,_sbA.z,SNOWBALLS.REACH)&&!sbCamBusy(k,_sbA)){
+      }else if(g&&!sbPrevGrip[k]&&sbCool[k]<=0&&!menuOpen&&grassNear(_sbA.x,_sbA.y,_sbA.z,SNOWBALLS.REACH)&&!sbCamBusy(k,_sbA)){
         const nb=sbGrab();
         if(nb){sbHold[k]=nb;sbHandPos(k,nb.m.position,_sbA);try{const pa=gp.hapticActuators&&gp.hapticActuators[0];if(pa&&pa.pulse)pa.pulse(0.4,40)}catch(e){}}
       }
@@ -575,7 +602,7 @@ addEventListener('keydown',e=>{ // PC: F scoops a snowball when you are near the
     sbThrowNow(b,_sbV);
   }else if(sbPCcool<=0&&!menuOpen){
     const gy=hgt(P.pos.x,P.pos.z,P.pos.y+1.5);
-    if(Number.isFinite(gy)&&P.pos.y-gy<1.6){const nb=sbGrab();if(nb)sbPC.ball=nb}
+    if(Number.isFinite(gy)&&P.pos.y-gy<1.6&&grassNear(P.pos.x,gy,P.pos.z,0.1)){const nb=sbGrab();if(nb)sbPC.ball=nb}
   }
 });
 function snowRecv(id,d){ // another player threw a snowball: simulate our own copy (visual only)
