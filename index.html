@@ -1181,7 +1181,7 @@ function furTick(t){const f=g=>{if(g.tg)redTick(g,t);else if(g.fur===-1)rainbow(
 const MIC_LEN=1.0,MIC_ADJ={s:0.56,x:-0.06,y:0.02,z:0,rx:0,ry:-100,rz:-65};
 let micGltf=null,micState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Mic button)
 // Candy Cane cosmetic settings (the code is further down, next to the Mic). Same placement system as the stick and the mic.
-const CANE_LEN=1.0,CANE_ADJ={s:0.5,x:-0.06,y:0.02,z:0,rx:0,ry:-100,rz:-65};
+const CANE_LEN=1.0,CANE_ADJ={s:0.5,x:-0.012,y:0.049,z:0.009,rx:0,ry:-100,rz:-65};
 let caneGltf=null,caneState='loading'; // 'loading' | 'ok' | 'fail' (shown on the Cane button)
 const cos={hat:0,col:0,fur:FUR_ORIG,shirt:0,cmic:0,cane:0};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (off by default) */
 let wasBanned=false;let sb=null,myUid=null,myRole='player',myRoles=[],loadingOutfit=false,outfitT=0; // account state (Supabase), filled in by the account code further down
