@@ -1209,7 +1209,7 @@ FURS.forEach(v=>{const d=document.createElement('span');d.className='sw';d.datas
 const fp=document.createElement('input');fp.type='color';fp.value='#ff8800';fp.title='Custom fur color';fp.style.cssText='width:30px;height:26px;border:0;padding:0;vertical-align:middle;background:none';
 fp.oninput=()=>{cos.fur=parseInt(fp.value.slice(1),16);wearHat()};$('fl').appendChild(fp);
 const cmicLabel=()=>'Mic'+(micState==='fail'?' (file missing)':micState==='loading'&&cos.cmic?' (loading...)':'');
-const caneLabel=()=>'Cane'+(caneState==='fail'?' (file missing)':caneState==='loading'&&cos.cane?' (loading...)':'');
+const caneLabel=()=>'Candy Cane'+(caneState==='fail'?' (file missing)':caneState==='loading'&&cos.cane?' (loading...)':'');
 function wearHat(){
   setHat(P.g,cos.hat,cos.col);setFur(P.g,cos.fur);setShirt(P.g,cos.shirt);setCMic(P.g,cos.cmic);setCane(P.g,cos.cane);netSend({t:'c',hat:cos.hat,col:cos.col,fur:cos.fur,stick:stickOn,badge:badgeOn,shirt:cos.shirt,cmic:cos.cmic,cane:cos.cane});
   [...$('hl').children].forEach((b,i)=>b.classList.toggle('on',i===cos.hat));
