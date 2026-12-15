@@ -1,64 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><script>
-/* Web Tag load-error popup: shows a message if anything fails while the game is loading */
-(function(){
-  var box=null;
-  function isLoading(){return !document.body||document.body.classList.contains('loading')}
-  function build(){
-    if(box)return box;
-    box=document.createElement('div');
-    box.style.cssText='position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;background:#7a0000;color:#fff;font:14px/1.35 system-ui,sans-serif;padding:12px 14px;border-radius:10px;box-shadow:0 4px 20px #000a;max-height:70vh;overflow:auto;white-space:pre-wrap;word-break:break-word';
-    var b=document.createElement('button');b.textContent='Close';
-    b.style.cssText='float:right;margin-left:10px;padding:4px 10px;border:0;border-radius:6px;background:#fff;color:#7a0000;font-weight:bold';
-    b.onclick=function(){box.style.display='none'};
-    var t=document.createElement('div');t.id='wtErrText';
-    box.appendChild(b);box.appendChild(t);
-    document.body.appendChild(box);
-    return box;
-  }
-  function show(title,detail){
-    if(!isLoading())return; /* only during loading, so in-game hiccups never pop up */
-    var go=function(){
-      var bx=build();bx.style.display='block';
-      var t=document.getElementById('wtErrText');
-      t.textContent=(t.textContent?t.textContent+'\n\n':'')+title+(detail?'\n'+detail:'');
-    };
-    if(document.body)go();else document.addEventListener('DOMContentLoaded',go);
-  }
-  window.addEventListener('error',function(e){
-    var t=e.target;
-    if(t&&t!==window&&(t.src||t.href)){
-      var u=t.src||t.href;
-      if(/fonts\.(googleapis|gstatic)\.com/.test(u))return; /* font CDN is optional */
-      show('A file failed to load:',u);return;
-    }
-    show('Error: '+(e.message||'unknown'),(e.filename||'')+(e.lineno?(':'+e.lineno):''));
-  },true);
-  window.addEventListener('unhandledrejection',function(e){
-    var r=e.reason;
-    show('Error: '+((r&&r.message)||r||'unknown'),((r&&r.stack)||'').slice(0,300));
-  });
-  /* watchdog: if still on the loading screen after 20s, test what is reachable and report it */
-  setTimeout(async function(){
-    if(!isLoading())return;
-    var out=['Still loading after 20 seconds. Checks:'];
-    var files=['Empty_Rolling_Plain.glb','Playermodel.glb'];
-    for(var i=0;i<files.length;i++){
-      try{var r=await fetch(files[i],{method:'HEAD',cache:'no-store'});out.push(files[i]+': '+(r.ok?'OK':'HTTP '+r.status))}
-      catch(err){out.push(files[i]+': could not fetch')}
-    }
-    var cdns=['https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js','https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.3/build/index.module.js'];
-    for(var j=0;j<cdns.length;j++){
-      try{await fetch(cdns[j],{mode:'no-cors',cache:'no-store'});out.push('CDN '+cdns[j].split('/npm/')[1].split('/')[0]+': reachable')}
-      catch(err){out.push('CDN '+cdns[j].split('/npm/')[1].split('/')[0]+': BLOCKED or failed')}
-    }
-    out.push('PeerJS: '+(window.Peer?'loaded':'not loaded'));
-    out.push('Supabase: '+(window.supabase?'loaded':'not loaded'));
-    show(out.join('\n'),'');
-  },20000);
-})();
-</script>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<html lang="en"><head><meta charset="utf-8"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#000000">
 <title>Web Tag</title>
@@ -153,7 +94,7 @@ import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 
 // Load the Web Tag font before drawing canvas-based UI text.
-try { await Promise.race([Promise.all([document.fonts.load('16px "Press Start 2P"'),document.fonts.load('16px Pixelify'),document.fonts.load('16px WebTag')]),new Promise(r=>setTimeout(r,4000))]); } catch (fontError) { console.warn('Web Tag font failed to load; using fallback font.', fontError); }
+try { await document.fonts.load('16px "Press Start 2P"'); await document.fonts.load('16px Pixelify'); await document.fonts.load('16px WebTag'); } catch (fontError) { console.warn('Web Tag font failed to load; using fallback font.', fontError); }
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
 
@@ -358,6 +299,325 @@ function handNormal(x,y,z,r,out){_hn.length=0;_hnp.x=x;_hnp.y=y;_hnp.z=z;MapCol.
 // This avoids relying on a heightfield sampled from the old map model.
 scene.add(mapGltf.scene);
 mapGltf.scene.updateMatrixWorld(true);
+
+// ---------- WINTER: white snowy ground + falling snow (set WINTER.ON=false to turn it all off after the holidays) ----------
+// SNOW_LO / SNOW_HI = the darkest / brightest snow colour (linear RGB). The material named exactly "Grass" in Empty_Rolling_Plain.glb keeps its pixel pattern:
+// every grass pixel's brightness is remapped between these two, so it is the same pixely grass, just white. Make SNOW_LO darker for more contrast.
+// FLAKES = how many snowflakes exist at once (they all live on the GPU, so 1400 is very cheap; lower it for weak Quests).
+// BOX / HEIGHT = size of the snowy area that follows you around, SIZE = flake size (m), FALL = fall speed (m/s).
+const WINTER={ON:true,SNOW_LO:[0.50,0.60,0.78],SNOW_HI:[0.94,0.96,1.0],FLAKES:1400,BOX:36,HEIGHT:22,SIZE:0.06,FALL:1.15};
+let snowU=null;
+if(WINTER.ON){
+  mapGltf.scene.traverse(o=>{
+    if(!o.isMesh)return;
+    (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{
+      if(m&&m.name==='Grass'&&m.map){
+        m.color.set(0xffffff);
+        m.onBeforeCompile=sh=>{
+          sh.uniforms.uSnowLo={value:new THREE.Vector3(...WINTER.SNOW_LO)};sh.uniforms.uSnowHi={value:new THREE.Vector3(...WINTER.SNOW_HI)};
+          sh.fragmentShader=sh.fragmentShader.replace('void main() {','uniform vec3 uSnowLo;uniform vec3 uSnowHi;\nvoid main() {')
+            .replace('#include <map_fragment>',`
+              vec4 sampledDiffuseColor=texture2D(map,vMapUv);
+              float gLum=dot(sampledDiffuseColor.rgb,vec3(0.2126,0.7152,0.0722));
+              float gk=clamp((gLum-0.15)/0.075,0.0,1.0); // the grass pixels' brightness range, stretched to 0..1
+              diffuseColor.rgb*=mix(uSnowLo,uSnowHi,gk);`);
+        };
+        m.customProgramCacheKey=()=>'snowGrass';
+        m.needsUpdate=true;
+      }
+    });
+  });
+  const N=WINTER.FLAKES,quad=new THREE.PlaneGeometry(1,1),g=new THREE.InstancedBufferGeometry();
+  g.index=quad.index;g.setAttribute('position',quad.attributes.position);g.setAttribute('uv',quad.attributes.uv);
+  const seed=new Float32Array(N*4);for(let i=0;i<seed.length;i++)seed[i]=Math.random();
+  g.setAttribute('aSeed',new THREE.InstancedBufferAttribute(seed,4));g.instanceCount=N;
+  snowU={uTime:{value:0},uCam:{value:V()},uBox:{value:V(WINTER.BOX,WINTER.HEIGHT,WINTER.BOX)},uSize:{value:WINTER.SIZE},uFall:{value:WINTER.FALL}};
+  const mat=new THREE.ShaderMaterial({
+    uniforms:snowU,transparent:true,depthWrite:false,
+    vertexShader:`
+      uniform float uTime,uSize,uFall;uniform vec3 uCam,uBox;
+      attribute vec4 aSeed;varying vec2 vUv;varying float vA;
+      void main(){
+        vUv=uv;
+        vec3 b=aSeed.xyz*uBox;
+        b.y-=uTime*uFall*(0.6+0.8*aSeed.w);
+        b.x+=sin(uTime*0.7+aSeed.w*40.0)*0.6;
+        b.z+=cos(uTime*0.5+aSeed.x*40.0)*0.6;
+        vec3 p=mod(b-uCam+uBox*0.5,uBox)-uBox*0.5;
+        vec4 mv=viewMatrix*vec4(uCam+p,1.0);
+        mv.xy+=position.xy*uSize*(0.6+0.8*aSeed.z);
+        vA=(1.0-smoothstep(0.7,1.0,length(p.xz)/(uBox.x*0.5)))*(1.0-smoothstep(0.8,1.0,abs(p.y)/(uBox.y*0.5)));
+        gl_Position=projectionMatrix*mv;
+      }`,
+    fragmentShader:`
+      varying vec2 vUv;varying float vA;
+      void main(){
+        float d=length(vUv-0.5)*2.0;
+        float a=(1.0-smoothstep(0.55,1.0,d))*vA*0.9;
+        if(a<0.02)discard;
+        gl_FragColor=vec4(1.0,1.0,1.0,a);
+      }`
+  });
+  const snow=new THREE.Mesh(g,mat);
+  snow.frustumCulled=false;snow.renderOrder=5;snow.raycast=()=>{};snow.userData.noMocap=true; // never hit by rays, never exported in mocap takes
+  scene.add(snow);
+}
+const _snowP=V();
+function snowTick(tm){if(!snowU)return;cam.getWorldPosition(_snowP);snowU.uTime.value=tm;snowU.uCam.value.copy(_snowP)}
+
+// ---------- SNOWBALLS (visual only: they never tag anyone) ----------
+// VR: squeeze the GRIP of a hand that is touching the ground to scoop a snowball, let go of the grip to throw it.   PC: press F near the ground to scoop, F again to throw.
+// POOL = snowballs that exist in the lobby view at once (20 = 2 per player in a full lobby of 10). When they are all used, the OLDEST FLYING one is recycled.
+// A snowball that someone is holding is NEVER recycled. Each player can hold one per hand (2 max). COOL = seconds before that hand can scoop again.
+// HIT_R = how big a player is for snowballs (m), KNOCK = the small shove (m/s) you get when ANOTHER player's snowball hits you (0 = no shove), CHUNKS = pieces a snowball breaks into.
+// A snowball hit never tags anyone, it only pops, makes a sound and shoves a little.
+// THROW = hand speed multiplier, MAXV = max throw speed (m/s), LIFE = seconds before a stray snowball vanishes, REACH = how close (m) the hand must be to the ground to scoop.
+const SNOWBALLS={ON:true,POOL:20,R:0.085,THROW:1.25,MAXV:18,COOL:0.35,LIFE:8,REACH:0.28,HIT_R:0.7,KNOCK:3.5,CHUNKS:12};
+const sbPool=[],sbHold=[null,null],sbHist=[[],[]],sbCool=[0,0],sbPrevGrip=[false,false],sbPC={ball:null};let sbPCcool=0;
+const _sbA=V(),_sbB=V(),_sbV=V(),_sbR=V(),_sbRA=V(),_sbRV=V(),_sbUp=V(0,1,0);
+if(WINTER.ON&&SNOWBALLS.ON){
+  const geo=new THREE.SphereGeometry(SNOWBALLS.R,10,8),mat=new THREE.MeshLambertMaterial({color:0xf4f8ff});
+  for(let i=0;i<SNOWBALLS.POOL;i++){
+    const m=new THREE.Mesh(geo,mat);m.visible=false;m.raycast=()=>{};m.userData.noMocap=true;scene.add(m);
+    sbPool.push({m,st:0,v:V(),born:0,t:0,pop:0}); // st: 0 free, 1 held (never recycled), 2 flying, 3 popping
+  }
+}
+function sbAlloc(){ // free ball first, then a popping one, then the oldest FLYING one. Held balls (st 1) are never returned.
+  let free=null,pop=null,old=null;
+  for(const b of sbPool){
+    if(b.st===0){free=b;break}
+    if(b.st===3&&!pop)pop=b;
+    else if(b.st===2&&(!old||b.born<old.born))old=b;
+  }
+  return free||pop||old; // null only if every ball is being held
+}
+function sbLaunch(b,pos,vel,owner=null){b.owner=owner;b.st=2;b.born=performance.now();b.t=0;b.m.position.copy(pos);b.v.copy(vel);b.m.scale.setScalar(1);b.m.visible=true}
+// breaking apart: the ball bursts into solid snow pieces that tumble, bounce off the ground and walls, settle, then sink into the snow (they do not shrink).
+// Every break plays a crunch + thud + little scattering ticks (quieter the further away it is). Hits on players break harder and louder.
+const SB_CH=SNOWBALLS.POOL*SNOWBALLS.CHUNKS*2,sbCh={m:null,p:new Float32Array(SB_CH*3),v:new Float32Array(SB_CH*3),r:new Float32Array(SB_CH*3),sp:new Float32Array(SB_CH*3),sz:new Float32Array(SB_CH),life:new Float32Array(SB_CH),rest:new Uint8Array(SB_CH),hid:new Uint8Array(SB_CH),n:0,next:0,tick:0},_sbO=new THREE.Object3D();
+if(WINTER.ON&&SNOWBALLS.ON){
+  const im=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.035,0),new THREE.MeshLambertMaterial({color:0xf4f8ff}),SB_CH);
+  im.frustumCulled=false;im.raycast=()=>{};im.userData.noMocap=true;im.count=0;scene.add(im);sbCh.m=im;
+  for(let j=0;j<SB_CH;j++)sbCh.hid[j]=1;
+}
+function sbBurst(pos,dir,power=1){
+  if(!sbCh.m)return;
+  const d=_sbRV.copy(dir);if(d.lengthSq()>1e-6)d.normalize();
+  const n=Math.round(SNOWBALLS.CHUNKS*power),sc=1+(power-1)*0.6;
+  for(let i=0;i<n;i++){
+    const j=sbCh.next,o=j*3;sbCh.next=(sbCh.next+1)%SB_CH;
+    sbCh.p[o]=pos.x;sbCh.p[o+1]=pos.y;sbCh.p[o+2]=pos.z;
+    sbCh.v[o]=(-d.x*1.8+(Math.random()-0.5)*5)*sc;sbCh.v[o+1]=(-d.y*0.8+1.5+Math.random()*3)*sc;sbCh.v[o+2]=(-d.z*1.8+(Math.random()-0.5)*5)*sc;
+    sbCh.r[o]=Math.random()*6.28;sbCh.r[o+1]=Math.random()*6.28;sbCh.r[o+2]=Math.random()*6.28;
+    sbCh.sp[o]=(Math.random()-0.5)*18;sbCh.sp[o+1]=(Math.random()-0.5)*18;sbCh.sp[o+2]=(Math.random()-0.5)*18;
+    sbCh.sz[j]=0.6+Math.random()*1.1;sbCh.life[j]=1.6+Math.random()*1.1;sbCh.rest[j]=0;sbCh.hid[j]=0;
+  }
+  sbCh.n=SB_CH;
+}
+function sfxTick(vol){ // a tiny piece of snow landing
+  if(!sfxOK()||vol<0.02)return;const t=audioCtx.currentTime;
+  sfxNoise(t,0.035,'bandpass',4200+Math.random()*3000,2400,0.16*vol,2);
+}
+function sbChunksTick(dt){
+  if(!sbCh.m||!sbCh.n)return;
+  let live=0,ticks=0;const C=sbCh,P_=C.p,V_=C.v;
+  sbCh.tick=Math.max(0,sbCh.tick-dt);
+  for(let j=0;j<SB_CH;j++){
+    if(C.life[j]<=0){if(!C.hid[j]){C.hid[j]=1;_sbO.position.set(0,-9999,0);_sbO.scale.setScalar(0);_sbO.rotation.set(0,0,0);_sbO.updateMatrix();C.m.setMatrixAt(j,_sbO.matrix)}continue}
+    C.life[j]-=dt;live++;const o=j*3;
+    if(!C.rest[j]){
+      const px=P_[o],py=P_[o+1],pz=P_[o+2];
+      V_[o+1]-=9.8*dt;
+      const nx=px+V_[o]*dt,ny=py+V_[o+1]*dt,nz=pz+V_[o+2]*dt;
+      if(MapCol.blocked(px,py,pz,nx,ny,nz)){
+        if(MapCol.blocked(px,py,pz,px,ny,pz)){ // ground (or ceiling)
+          if(V_[o+1]<0){
+            const hard=-V_[o+1];V_[o+1]*=-0.35;V_[o]*=0.6;V_[o+2]*=0.6;
+            C.sp[o]*=0.5;C.sp[o+1]*=0.5;C.sp[o+2]*=0.5;
+            if(hard<1.2){C.rest[j]=1;V_[o]=V_[o+1]=V_[o+2]=0}
+            else if(hard>2&&ticks<2&&C.tick<=0){ticks++;C.tick=0.05;sfxTick(distGain(_sbC.set(px,py,pz)))}
+          }else V_[o+1]*=-0.3;
+        }else{V_[o]*=-0.4;V_[o+2]*=-0.4} // wall: bounce back off it
+      }else{P_[o]=nx;P_[o+1]=ny;P_[o+2]=nz}
+      C.r[o]+=C.sp[o]*dt;C.r[o+1]+=C.sp[o+1]*dt;C.r[o+2]+=C.sp[o+2]*dt;
+    }
+    const fade=Math.min(1,C.life[j]/0.3); // last 0.3 s: the piece sinks into the snow
+    _sbO.position.set(P_[o],P_[o+1]-(1-fade)*0.05,P_[o+2]);_sbO.rotation.set(C.r[o],C.r[o+1],C.r[o+2]);_sbO.scale.setScalar(C.sz[j]);_sbO.updateMatrix();C.m.setMatrixAt(j,_sbO.matrix);
+  }
+  C.m.count=SB_CH;C.m.instanceMatrix.needsUpdate=true;
+  if(!live){C.n=0;C.m.count=0}
+}
+function sfxSplat(vol,hard){ // snow break: bright crunch + low puff + a thud + little pieces scattering
+  if(!sfxOK()||vol<0.02)return;const t=audioCtx.currentTime,pr=0.85+Math.random()*0.3,hv=hard?1.4:1;
+  sfxNoise(t,0.14,'bandpass',3400*pr,1300*pr,0.5*vol*hv,0.8);sfxNoise(t,0.08,'highpass',6500,2600,0.22*vol*hv);sfxNoise(t,0.1,'lowpass',520,160,0.35*vol*hv);
+  sfxTone(t,'sine',160*pr,55,0.14,0.4*vol*hv);
+  for(let i=0;i<4;i++)sfxNoise(t+0.05+i*0.045+Math.random()*0.03,0.035,'bandpass',4200+Math.random()*3000,2400,0.14*vol*hv,2);
+}
+function sfxHitMark(vol=1){if(!sfxOK())return;const t=audioCtx.currentTime;sfxTone(t,'triangle',1100,1100,0.07,0.28*vol);sfxTone(t+0.07,'triangle',1650,1650,0.1,0.28*vol)} // your snowball got someone
+let sbFlashEl=null,sbFlashT=0;
+function sbHitFlash(){ // white flash on your screen when someone else's snowball hits you
+  try{if(!sbFlashEl){sbFlashEl=document.createElement('div');sbFlashEl.style.cssText='position:fixed;inset:0;z-index:50;pointer-events:none;background:#fff;opacity:0;transition:opacity .35s ease-out';document.body.appendChild(sbFlashEl)}
+  sbFlashEl.style.transition='none';sbFlashEl.style.opacity='0.45';void sbFlashEl.offsetWidth;sbFlashEl.style.transition='opacity .35s ease-out';sbFlashEl.style.opacity='0'}catch(e){}
+}
+function sbPop(b,pos,dir,loud=1,power=1){
+  sbBurst(pos,dir,power);sfxSplat(loud*distGain(pos),power>1);
+  if(b.owner===null){ // my ball: tell everyone where it broke so they see and hear it too
+    try{const q=n=>Math.round(n*1000)/1000,d=_sbRV.copy(dir);if(d.lengthSq()>1e-6)d.normalize();netSend({t:'sbp',p:[q(pos.x),q(pos.y),q(pos.z)],d:[q(d.x),q(d.y),q(d.z)],w:power>1?1:0})}catch(e){}
+  }
+  b.st=0;b.m.visible=false;
+}
+function sbSegHit(ax,ay,az,bx,by,bz,cx,cy,cz,r){ // did the path a->b pass within r of centre c?
+  const dx=bx-ax,dy=by-ay,dz=bz-az,l2=dx*dx+dy*dy+dz*dz;
+  let u=l2>1e-9?((cx-ax)*dx+(cy-ay)*dy+(cz-az)*dz)/l2:0;u=u<0?0:u>1?1:u;
+  const px=ax+dx*u-cx,py=ay+dy*u-cy,pz=az+dz*u-cz;return px*px+py*py+pz*pz<r*r;
+}
+const _sbC=V();
+function sbHitPlayers(b,prev){ // balls break on players. Another player's ball that hits YOU shoves you; a ball of yours that hits someone gives a hit sound.
+  const m=b.m.position,R=SNOWBALLS.HIT_R;
+  if(b.owner!==null){ // thrown by someone else (our own balls never hit us)
+    const c=P.g.group.position;_sbC.set(c.x,c.y+0.15,c.z);
+    if(sbSegHit(prev.x,prev.y,prev.z,m.x,m.y,m.z,_sbC.x,_sbC.y,_sbC.z,R)){
+      const k=SNOWBALLS.KNOCK;if(k>0){_sbV.copy(b.v);_sbV.y=0;if(_sbV.lengthSq()>1e-6)_sbV.normalize();P.vel.x+=_sbV.x*k;P.vel.z+=_sbV.z*k;P.vel.y+=1.2}
+      try{for(let h=0;h<2;h++){const bh=byHand[h],pa=bh&&bh.gp&&bh.gp.hapticActuators&&bh.gp.hapticActuators[0];if(pa&&pa.pulse)pa.pulse(0.6,80)}}catch(e){}
+      if(sfxOK())sfxThump(0.6,1.3);
+      sbHitFlash();
+      sbPop(b,m,b.v,1,1.7);return true;
+    }
+  }
+  for(const [id,r] of remotes){
+    if(b.owner===id&&b.t<0.35)continue; // a ball just thrown by this player can't hit them
+    const c=r.g.group.position;_sbC.set(c.x,c.y+0.15,c.z);
+    if(sbSegHit(prev.x,prev.y,prev.z,m.x,m.y,m.z,_sbC.x,_sbC.y,_sbC.z,R)){
+      if(b.owner!==null){b.st=0;b.m.visible=false;return true} // another player's ball on someone else: their message shows the break
+      sfxHitMark(1); // you hit them
+      sbPop(b,m,b.v,1,1.7);return true;
+    }
+  }
+  return false;
+}
+function sbGrab(){const b=sbAlloc();if(!b)return null;b.st=1;b.v.set(0,0,0);b.m.scale.setScalar(1);b.m.visible=true;return b}
+function sbThrowNow(b,vel){ // launch a held ball and tell the other players (they simulate their own copy)
+  if(vel.length()>SNOWBALLS.MAXV)vel.setLength(SNOWBALLS.MAXV);
+  const q=n=>Math.round(n*1000)/1000,p=b.m.position;
+  sbLaunch(b,p,vel,null);
+  try{netSend({t:'sb',p:[q(p.x),q(p.y),q(p.z)],v:[q(vel.x),q(vel.y),q(vel.z)]})}catch(e){}
+}
+function sbDrop(k){const b=sbHold[k];sbHold[k]=null;if(b)sbLaunch(b,b.m.position,_sbV.set(0,0,0),null)}
+function sbCamBusy(k,pos){ // don't scoop while the hand is working the in-game camera
+  try{const bh=byHand[k];if(hs.some(h=>h.grip===bh.grip&&h.hold))return true;
+    if(cm.visible){cm.getWorldPosition(_sbB);if(pos.distanceTo(_sbB)<0.6)return true}}catch(e){}
+  return false;
+}
+const _sbL=V();
+function sbHandPos(k,out,fallback){ // where the ball sits: in the avatar's palm (a bit past the wrist, along the arm), not on the controller/wrist
+  try{const r=P.g.rig,wr=r.wrist[k],lo=r.lower[k];wr.getWorldPosition(out);lo.getWorldPosition(_sbL);_sbL.subVectors(out,_sbL).normalize();return out.addScaledVector(_sbL,0.11*SIZE)}
+  catch(e){return out.copy(fallback)}
+}
+function sbHandVel(k,now,pos,out){ // hand velocity from the last ~0.12 s of positions
+  const h=sbHist[k];h.push({t:now,x:pos.x,y:pos.y,z:pos.z});
+  while(h.length>1&&now-h[0].t>0.12)h.shift();
+  const a=h[0],dt=now-a.t;if(h.length<2||dt<0.02)return out.set(0,0,0);
+  return out.set((pos.x-a.x)/dt,(pos.y-a.y)/dt,(pos.z-a.z)/dt);
+}
+function snowballTick(dt){
+  if(!sbPool.length)return;
+  const now=performance.now()/1000,xr=renderer.xr.isPresenting;
+  sbCool[0]=Math.max(0,sbCool[0]-dt);sbCool[1]=Math.max(0,sbCool[1]-dt);sbPCcool=Math.max(0,sbPCcool-dt);
+  if(xr){
+    for(let k=0;k<2;k++){
+      const bh=byHand[k];
+      if(!bh){if(sbHold[k])sbDrop(k);sbHist[k].length=0;sbPrevGrip[k]=false;continue}
+      bh.grip.getWorldPosition(_sbA);
+      const gp=bh.gp,g=!!(gp&&gp.buttons&&gp.buttons[1]&&gp.buttons[1].pressed);
+      sbHandVel(k,now,_sbA,_sbV);
+      const b=sbHold[k];
+      if(b){
+        sbHandPos(k,b.m.position,_sbA);
+        if(!g){ // grip released: throw it with the hand's speed
+          sbHold[k]=null;sbCool[k]=SNOWBALLS.COOL;
+          sbThrowNow(b,_sbV.multiplyScalar(SNOWBALLS.THROW));
+        }
+      }else if(g&&!sbPrevGrip[k]&&sbCool[k]<=0&&!menuOpen&&MapCol.near(_sbA.x,_sbA.y,_sbA.z,SNOWBALLS.REACH)&&!sbCamBusy(k,_sbA)){
+        const nb=sbGrab();
+        if(nb){sbHold[k]=nb;sbHandPos(k,nb.m.position,_sbA);try{const pa=gp.hapticActuators&&gp.hapticActuators[0];if(pa&&pa.pulse)pa.pulse(0.4,40)}catch(e){}}
+      }
+      sbPrevGrip[k]=g;
+    }
+  }else{
+    for(let k=0;k<2;k++){if(sbHold[k])sbDrop(k);sbHist[k].length=0;sbPrevGrip[k]=false}
+    if(sbPC.ball){ // PC: the held ball floats in front of you, to the right
+      cam.getWorldPosition(_sbA);cam.getWorldDirection(_sbV);_sbR.crossVectors(_sbV,_sbUp).normalize();
+      sbPC.ball.m.position.copy(_sbA).addScaledVector(_sbV,0.55).addScaledVector(_sbR,0.3);sbPC.ball.m.position.y-=0.28;
+    }
+  }
+  for(const b of sbPool){
+    if(b.st!==2)continue;
+    const m=b.m.position;_sbB.copy(m);
+    b.v.y-=9.8*dt;m.addScaledVector(b.v,dt);b.t+=dt;
+    if(b.t>SNOWBALLS.LIFE||m.y<MapCol.lowY()-20){b.st=0;b.m.visible=false;continue}
+    if(MapCol.blocked(_sbB.x,_sbB.y,_sbB.z,m.x,m.y,m.z)){m.copy(_sbB);if(b.owner!==null){b.st=0;b.m.visible=false}else sbPop(b,m,b.v,1);continue} // someone else's ball: its break effect comes from their message
+    sbHitPlayers(b,_sbB);
+  }
+  { // tell everyone whether a ball is in each of my hands (resent every 3 s so people who just joined see it)
+    const hn=xr?[!!sbHold[0],!!sbHold[1]]:[false,!!sbPC.ball];
+    sbHT+=dt;
+    if(hn[0]!==sbHS[0]||hn[1]!==sbHS[1]||((hn[0]||hn[1])&&sbHT>3)){sbHS=hn;sbHT=0;try{netSend({t:'sbh',h:[hn[0]?1:0,hn[1]?1:0]})}catch(e){}}
+  }
+  try{sbRemoteHeld(performance.now())}catch(e){}
+  sbChunksTick(dt);
+}
+addEventListener('keydown',e=>{ // PC: F scoops a snowball when you are near the ground, F again throws it where you look
+  if(e.code!=='KeyF'||e.repeat||!sbPool.length||renderer.xr.isPresenting||!locked)return;
+  if(e.target&&(e.target.tagName==='INPUT'||e.target.isContentEditable))return;
+  if(sbPC.ball){
+    const b=sbPC.ball;sbPC.ball=null;sbPCcool=SNOWBALLS.COOL;
+    cam.getWorldDirection(_sbV);_sbV.y+=0.15;_sbV.normalize().multiplyScalar(14).addScaledVector(P.vel,0.5);
+    sbThrowNow(b,_sbV);
+  }else if(sbPCcool<=0&&!menuOpen){
+    const gy=hgt(P.pos.x,P.pos.z,P.pos.y+1.5);
+    if(Number.isFinite(gy)&&P.pos.y-gy<1.6){const nb=sbGrab();if(nb)sbPC.ball=nb}
+  }
+});
+function snowRecv(id,d){ // another player threw a snowball: simulate our own copy (visual only)
+  if(!sbPool.length||!finiteArr(d.p,3)||!finiteArr(d.v,3))return;
+  const r=remotes.get(id);if(!r)return;
+  const nowMs=performance.now();if(nowMs-(r.sbT||0)<150)return;r.sbT=nowMs; // rate limit per player
+  if(r.pos&&Math.hypot(d.p[0]-r.pos.x,d.p[1]-r.pos.y,d.p[2]-r.pos.z)>12)return; // must start near whoever threw it
+  _sbRV.set(d.v[0],d.v[1],d.v[2]);const sp=_sbRV.length(),mx=SNOWBALLS.MAXV*1.5;if(sp>mx)_sbRV.multiplyScalar(mx/sp);
+  const b=sbAlloc();if(!b)return;
+  sbLaunch(b,_sbRA.set(d.p[0],d.p[1],d.p[2]),_sbRV,id);
+}
+let sbHS=[false,false],sbHT=0;
+const sbRGeo=new THREE.SphereGeometry(SNOWBALLS.R,10,8),sbRMat=new THREE.MeshLambertMaterial({color:0xf4f8ff}),sbRH=new Map(),_sbA2=V(),_sbL2=V();
+function snowHeldRecv(id,d){ // another player picked a snowball up / put it away
+  const r=remotes.get(id);if(!r||!Array.isArray(d.h))return;
+  const now=performance.now();if(now-(r.sbhRate||0)<80)return;r.sbhRate=now;
+  r.sbh=[d.h[0]===1||d.h[0]===true,d.h[1]===1||d.h[1]===true];r.sbhT=now;
+}
+function sbRemoteHeld(now){ // draw the balls other players are holding, in their hands
+  for(const [id,arr] of sbRH)if(!remotes.has(id)){arr.forEach(m=>scene.remove(m));sbRH.delete(id)}
+  for(const [id,r] of remotes){
+    let arr=sbRH.get(id);const f=r.sbh,on=f&&now-r.sbhT<8000&&(f[0]||f[1]);
+    if(!on){if(arr)arr.forEach(m=>{m.visible=false});continue}
+    if(!arr){arr=[0,1].map(()=>{const m=new THREE.Mesh(sbRGeo,sbRMat);m.visible=false;m.raycast=()=>{};m.userData.noMocap=true;scene.add(m);return m});sbRH.set(id,arr)}
+    for(let k=0;k<2;k++){
+      const m=arr[k];m.visible=!!f[k];if(!f[k])continue;
+      try{const rg=r.g.rig,wr=rg.wrist[k],lo=rg.lower[k];wr.getWorldPosition(_sbA2);lo.getWorldPosition(_sbL2);_sbL2.subVectors(_sbA2,_sbL2).normalize();m.position.copy(_sbA2).addScaledVector(_sbL2,0.11*(r.g.group.scale.x||1))}catch(e){m.visible=false}
+    }
+  }
+}
+function snowPopRecv(id,d){ // another player's snowball broke: show and play the break where THEY saw it
+  if(!sbPool.length||!finiteArr(d.p,3)||!finiteArr(d.d,3))return;
+  const r=remotes.get(id);if(!r)return;
+  const nowMs=performance.now();if(nowMs-(r.sbpT||0)<30)return;r.sbpT=nowMs; // rate limit per player
+  if(r.pos&&Math.hypot(d.p[0]-r.pos.x,d.p[1]-r.pos.y,d.p[2]-r.pos.z)>250)return; // must be somewhere a throw could reach
+  let old=null;for(const b of sbPool)if(b.st===2&&b.owner===id&&(!old||b.born<old.born))old=b;
+  if(old){old.st=0;old.m.visible=false} // our copy of that ball is done
+  _sbA2.set(d.p[0],d.p[1],d.p[2]);
+  const me=P.g.group.position;if(Math.hypot(_sbA2.x-me.x,_sbA2.y-me.y,_sbA2.z-me.z)<SNOWBALLS.HIT_R+0.8)return; // it hit ME: my own copy already showed that
+  const hard=d.w===1;_sbRV.set(d.d[0],d.d[1],d.d[2]);
+  sbBurst(_sbA2,_sbRV,hard?1.7:1);sfxSplat(distGain(_sbA2),hard);
+}
 const mapCollisionMeshes=[];
 mapGltf.scene.traverse(o=>{
   if(o.isMesh && o.geometry && o.geometry.attributes && o.geometry.attributes.position){
@@ -896,7 +1156,9 @@ let micGltf=null,micState='loading'; // 'loading' | 'ok' | 'fail' (shown on the 
 const cos={hat:0,col:0,fur:FUR_ORIG,shirt:0,cmic:0};let net=null; /* shirt: 1 = wearing the MOMKESHIRT (off by default) */
 let wasBanned=false;let sb=null,myUid=null,myRole='player',myRoles=[],loadingOutfit=false,outfitT=0; // account state (Supabase), filled in by the account code further down
 const amBanned=()=>hasRole('banned',myRoles,myRole); // banned beats every other role, even if a mod/owner copy is left in the roles array
-const OPEN_COSMETICS=true; // EXCLUSIVE BUILD: every hidden cosmetic (mod stick, manager stick, owner badge, CC badge) is unlocked for everyone. Set to false to go back to role-gated cosmetics.
+// ---- accounts required: no sign-in, no play (the sign-in wall below covers the screen; these are the backup locks) ----
+{const _rpl=Element.prototype.requestPointerLock;if(_rpl)Element.prototype.requestPointerLock=function(...a){if(!myUid||sessAway)return;return _rpl.apply(this,a)};
+ if(navigator.xr&&navigator.xr.requestSession){const _rs=navigator.xr.requestSession.bind(navigator.xr);navigator.xr.requestSession=(...a)=>(myUid&&!sessAway)?_rs(...a):Promise.reject(new Error(sessAway?'Account opened on another device':'Sign in to play'))}}
 let stickOn=0; // 0 = no stick, 1 = mod stick (dark brown), 2 = manager stick (flashing neon; owners and managers). Off by default, saved on this device; the role is still checked in the database.
 try{const v=+localStorage.getItem('monkeStick');if(v===1||v===2)stickOn=v}catch(e){}
 let badgeOn=0; // 0 = no badge, 1 = owner badge, 2 = CC badge (on the chest). Which one you may wear comes from your role in the database: cc -> CC badge only, owner -> both.
@@ -1060,14 +1322,16 @@ function setBadge(g,type){ // type: 0 none, 1 owner badge, 2 CC badge
 applyHeadphoneOffset();
 
 // ---------- multiplayer: ONE public lobby, WebRTC peer-to-peer via PeerJS ----------
-const MAX_PLAYERS=10,PEEROPTS={host:'peerserver-fr27.onrender.com',port:443,path:'/peerjs',secure:true},BASE_ID='web_tag-server2'; // UNIQUE per repo: every copy of the game that uses the same BASE_ID shares the same servers
+let myTok=null; // your Supabase login token: sent to the lobby server, which refuses anyone without a valid one
+const MAX_PLAYERS=10,PEEROPTS={host:'peerserver-fr27.onrender.com',port:443,path:'/peerjs',secure:true},BASE_ID='web_tag-server1'; // UNIQUE per repo: every copy of the game that uses the same BASE_ID shares the same servers
+const peerOpts=()=>({...PEEROPTS,token:myTok||'none'}); // the token goes only to our own broker (over TLS), never to other players
 let pubSlot=1,pubCode=''; // public lobbies: slot 1 is the original lobby, a full lobby sends you to the next slot; every public lobby has its own random 4-character code
 const PUB_SLOTS=30,genCode=()=>{const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let c='';for(let i=0;i<4;i++)c+=a[Math.floor(Math.random()*a.length)];return c};
 let HOST_ID=BASE_ID,roomCode=''; // HOST_ID = the lobby name; roomCode = private code you entered ('' = public lobby)
-const remotes=new Map(),alias=new Map(),_tv=V(),_X=V(1,0,0),_Z=V(0,0,1);let netT=0,netHeadPitch=0,netHeadRoll=0;
+const remotes=new Map(),alias=new Map(),bannedPeers=new Set(),_tv=V(),_X=V(1,0,0),_Z=V(0,0,1);let netT=0,netHeadPitch=0,netHeadRoll=0;
 const key_=id=>alias.get(id)||id,fl=a=>a.map(v=>Math.round(v*100)/100);
 const mpEl=document.createElement('div');mpEl.id='mp';
-mpEl.innerHTML='<div id="mptabs"><button id="tabLobby" class="on">Lobby</button><button id="tabNames">Names and codes</button></div><div id="paneLobby"><div id="mpstat">Connecting...</div><small>Public lobby by default, or enter a private code on the Names and codes tab (up to 10 players per room).</small><br>Game mode <select id="gm"><option value="free">Casual</option><option value="tag">Tag</option></select><div id="gmnote"></div><button id="micbtn"></button><button id="hearbtn"></button><button id="sfxbtn"></button></div><div id="paneNames" style="display:none"><b>Your name</b><br><input id="mpname" maxlength="14"><br><small>Shows on your chest.</small><br><br><b>Private code</b><br><input id="codein" maxlength="16" placeholder="room code"><br><button id="codego">Join</button> <button id="codepub">Public lobby</button><div id="codestat">Now in: Public lobby</div><small>Friends who type the same code play together.</small><br><br><b>Account</b><br><div id="acctStat">Sign up for a chance to get exclusive cosmetics!</div><div id="acctForm"><input id="acctEmail" type="email" autocomplete="email" placeholder="email"><br><input id="acctPass" type="password" autocomplete="current-password" placeholder="password"><br><button id="acctIn">Sign in</button><button id="acctUp">Sign up</button><button id="acctDiscord">Discord</button><button id="acctGoogle">Google</button></div><button id="acctOut" style="display:none">Sign out</button><small>Sign up to get a chance at exclusive cosmetics.</small></div>';
+mpEl.innerHTML='<div id="mptabs"><button id="tabLobby" class="on">Lobby</button><button id="tabNames">Names and codes</button></div><div id="paneLobby"><div id="mpstat">Connecting...</div><small>Public lobby by default, or enter a private code on the Names and codes tab (up to 10 players per room).</small><br>Game mode <select id="gm"><option value="free">Casual</option><option value="tag">Tag</option></select><div id="gmnote"></div><button id="micbtn"></button><button id="hearbtn"></button><button id="sfxbtn"></button></div><div id="paneNames" style="display:none"><b>Your name</b><br><input id="mpname" maxlength="14"><br><small>Shows on your chest.</small><br><br><b>Private code</b><br><input id="codein" maxlength="16" placeholder="room code"><br><button id="codego">Join</button> <button id="codepub">Public lobby</button><div id="codestat">Now in: Public lobby</div><small>Friends who type the same code play together.</small><br><br><b>Account</b><br><div id="acctStat">Sign up for a chance to get exclusive cosmetics!</div><div id="acctForm"><input id="acctEmail" style="display:none" type="email" autocomplete="email" placeholder="email"><input id="acctPass" style="display:none" type="password" autocomplete="current-password" placeholder="password"><button id="acctIn" style="display:none">Sign in</button><button id="acctUp" style="display:none">Sign up</button><button id="acctDiscord">Discord</button><button id="acctGoogle">Google</button></div><button id="acctOut" style="display:none">Sign out</button><small>Sign up to get a chance at exclusive cosmetics.</small></div>';
 $('help').appendChild(mpEl);['click','mousedown'].forEach(ev=>mpEl.addEventListener(ev,e=>e.stopPropagation()));
 // ---- name filter: blocks slurs, hate and sexual words, including leetspeak / spacing / lookalike-letter tricks ----
 // Used for YOUR name (desktop box and VR keyboard) AND for every name received from other players, so a modded client can't push one through.
@@ -1215,7 +1479,7 @@ function addRemote(id,name,hat,col,fur,stick,badge,shirt,cmic){
   if(typeof fur==='number'&&isFinite(fur))setFur(r.g,fur<0?-1:(fur&0xffffff));
   if(shirt!==undefined){r.wantShirt=shirt===1||shirt===true;setShirt(r.g,r.wantShirt)} // purely visual, so just trust the 0/1
   if(cmic!==undefined){r.wantCMic=cmic===1||cmic===true;setCMic(r.g,r.wantCMic)} // the Mic is purely visual too
-  if(stick!==undefined&&!equipCols){r.stick=stick===2?2:(stick===1||stick===true?1:0);r.badge=badge===1||badge===2?badge:0;if(r.role||OPEN_COSMETICS)roleApply(r.g,r.role,r.stick,r.badge,r.roles)} // fallback while the server columns don't exist yet (role still checked in the database)
+  if(stick!==undefined&&!equipCols){r.stick=stick===2?2:(stick===1||stick===true?1:0);r.badge=badge===1||badge===2?badge:0;if(r.role)roleApply(r.g,r.role,r.stick,r.badge,r.roles)} // fallback while the server columns don't exist yet (role still checked in the database)
   else if(stick!==undefined&&r.uid&&((stick===2?2:(stick===1||stick===true?1:0))!==(r.stick|0)||(badge===1||badge===2?badge:0)!==(r.badge|0)))refreshRemote(id); // what a client CLAIMS only triggers a re-check; what is shown (role, stick, badge) comes from the database
   return r;
 }
@@ -1428,17 +1692,20 @@ addEventListener('keydown',e=>{
 const finiteArr=(a,n)=>Array.isArray(a)&&a.length>=n&&a.slice(0,n).every(v=>typeof v==='number'&&isFinite(v));
 const finiteN=(v,d)=>typeof v==='number'&&isFinite(v)?v:d;
 function onData(id0,d){
-  if(!d||typeof d!=='object')return;
-  if(d.t==='hi'&&typeof d.id==='string'&&d.id&&d.id!==id0)alias.set(id0,d.id);
+  if(!d||typeof d!=='object')return;if(bannedPeers.has(id0))return;
+  if(d.t==='hi'&&typeof d.id==='string'&&d.id&&d.id!==id0&&id0===HOST_ID)alias.set(id0,d.id);
   const id=key_(id0);const rr=remotes.get(id);if(rr)rr.last=performance.now();
   const fromHost=isHostKey(id0); // game state / lobby control only counts when it comes from the lobby host
-  if(d.t==='hi'){const hr=addRemote(id,d.name,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic);hr.seq=Number.isFinite(d.seq)?d.seq:9999;setRemoteUid(id,d.uid);
+  if(d.t==='hi'){const hr=addRemote(id,d.name,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic);hr.seq=Number.isFinite(d.seq)?d.seq:9999;setRemoteUid(id,id0);
     if(fromHost&&!roomCode&&typeof d.lc==='string'&&/^[A-Z0-9]{4}$/.test(d.lc)&&d.lc!==pubCode){pubCode=d.lc;updCount();paintCode()}}
   else if(d.t==='q'){const r=remotes.get(id);if(r&&Number.isFinite(d.seq))r.seq=d.seq}
   else if(d.t==='c')addRemote(id,undefined,d.hat,d.col,d.fur,d.stick,d.badge,d.shirt,d.cmic);
   else if(d.t==='n')addRemote(id,d.name);
   else if(d.t==='chat')chatRecv(id,d.m);
-  else if(d.t==='role'){if(remotes.has(id))setRemoteUid(id,d.uid)}
+  else if(d.t==='sb')snowRecv(id,d);
+  else if(d.t==='sbp')snowPopRecv(id,d);
+  else if(d.t==='sbh')snowHeldRecv(id,d);
+  else if(d.t==='role'){if(remotes.has(id))setRemoteUid(id,id0)}
   else if(d.t==='host'){ // only believed when the current host connection is gone (see claimHost)
     if(net&&![...net.conns].some(([k,c])=>c.open&&isHostKey(k))){net.hostKnown=true;alias.set(HOST_ID,id)}}
   else if(d.t==='g'){if(fromHost)applyGame(d)}
@@ -1483,7 +1750,7 @@ function claimHost(){
   net.hostKnown=false;
   setTimeout(()=>{
     if(HOST_ID!==hid||!net||net.host||net.hostKnown||[...net.conns.keys()].some(isHostKey))return;
-    const hp=new Peer(hid,PEEROPTS);keepBroker(hp);
+    const hp=new Peer(hid,peerOpts());keepBroker(hp);
     hp.on('open',()=>{if(hp._claimed)return;hp._claimed=1;if(!net||HOST_ID!==hid){hp.destroy();return}net.host=true;net.hostPeer=hp;if(!roomCode&&!pubCode)pubCode=genCode();
       net.n=Math.max(net.seq,...[...remotes.values()].map(r=>r.seq===undefined||r.seq===9999?0:r.seq))+1;hp.on('connection',wire);updCount();netSend({t:'host'})});
     hp.on('error',e=>{if(e.type==='unavailable-id'){hp.destroy();setTimeout(()=>{if(HOST_ID===hid&&net&&!net.host&&!net.hostKnown)connectTo(hid)},1500)}});
@@ -1504,20 +1771,22 @@ function resetNet(){
 }
 // the free PeerJS broker drops idle/backgrounded tabs. When that happens the lobby name is released and new players
 // would start a second, separate lobby, so always try to reconnect to the broker.
-function keepBroker(p){p.on('disconnected',()=>setTimeout(()=>{if(!p.destroyed&&p.disconnected){try{p.reconnect()}catch(e){}}},1000))}
+function keepBroker(p){p.on('open',()=>{p._rc=0});p.on('disconnected',()=>{p._rc=(p._rc||0)+1;setTimeout(()=>{if(!p.destroyed&&p.disconnected){try{if(myTok&&p.options)p.options.token=myTok;p.reconnect()}catch(e){}}},Math.min(30000,1000*2**Math.min(p._rc,5)))})} // retries back off (1s, 2s, 4s... up to 30s) so a refused login doesn't hammer the server
 function joinLobby(){
+  if(!myUid||!myTok){setStat('Sign in to play');return} // accounts required
+  if(sessAway){setStat('Account opened on another device');return} // only one device per account can be in a lobby
   if(afk.kicked)return; // kicked for being AFK: stay offline until you move again
   if(amBanned()){setStat('This account is banned from multiplayer');return}
   if(!window.Peer){setStat('Multiplayer library failed to load');return}
   if(net)return;
   const myHost=HOST_ID,stale=()=>HOST_ID!==myHost; // the player may switch servers while a connection attempt is still pending
   setStat('Connecting...');
-  const p=new Peer(myHost,PEEROPTS);keepBroker(p);
+  const p=new Peer(myHost,peerOpts());keepBroker(p);
   p.on('open',()=>{if(stale()){try{p.destroy()}catch(x){}return}if(net&&net.peer===p)return;net={peer:p,conns:new Map(),host:true,seq:0,n:1};if(!roomCode&&!pubCode)pubCode=genCode();p.on('connection',wire);updCount();paintCode()});
   p.on('error',e=>{
     if(stale()){try{p.destroy()}catch(x){}return}
     if(e.type==='unavailable-id'){
-      resetNet();try{p.destroy()}catch(x){}const g=new Peer(undefined,PEEROPTS);keepBroker(g);
+      resetNet();try{p.destroy()}catch(x){}const g=new Peer(undefined,peerOpts());keepBroker(g);
       g.on('open',()=>{if(stale()){try{g.destroy()}catch(x){}return}if(net&&net.peer===g)return;net={peer:g,conns:new Map(),host:false,seq:9999,n:0};g.on('connection',wire);connectTo(myHost);updCount()});
       g.on('error',e2=>{
         if(stale()){try{g.destroy()}catch(x){}return}
@@ -1623,7 +1892,7 @@ function hasRole(role,roles,primary){return role===primary||(Array.isArray(roles
 function roleStamp(e){return (e&&e.role||'player')+'|'+roleList(e&&e.role,e&&e.roles).sort().join(',')}
 function roleApply(g,role,show,badge,roles=[]){
   if(!g)return;const grants=roleList(role,roles);role=role==='mod'||role==='owner'||role==='manager'||role==='cc'||role==='banned'?role:'player';
-  const isBan=grants.includes('banned'),isOwner=!isBan&&(OPEN_COSMETICS||grants.includes('owner')),isManager=!isBan&&grants.includes('manager'),isMod=!isBan&&(grants.includes('mod')||isOwner),isCC=!isBan&&(grants.includes('cc')||isOwner); // banned: no stick, no badge, nothing
+  const isBan=grants.includes('banned'),isOwner=!isBan&&grants.includes('owner'),isManager=!isBan&&grants.includes('manager'),isMod=!isBan&&(grants.includes('mod')||isOwner),isCC=!isBan&&(grants.includes('cc')||isOwner); // banned: no stick, no badge, nothing
   const mode=(isOwner||isManager)&&show===2?2:(isMod&&show===1?1:0),want=mode>0,bmode=isOwner?((badge===1||badge===2)?badge:0):(isCC&&badge===2?2:0),key=grants.sort().join(',')+mode+'b'+bmode; // secondary roles grant their own cosmetic independently; owner retains all permissions
   if(g.roleShown===key)return;g.roleShown=key;
   setStick(g,want);
@@ -1680,14 +1949,14 @@ async function loadOutfit(uid){
 }
 // What a player may wear is decided by the DATABASE, never by their client: role + equipped stick/badge live in public.profiles,
 // and a trigger there (exclusive_cosmetics_server.sql) clamps stick/badge to what their role allows and blocks self-promotion.
-let equipCols=!OPEN_COSMETICS; // false = the profiles table has no stick/badge columns yet (exclusive_cosmetics_server.sql not run): fall back to the old behaviour so cosmetics still show
+let equipCols=true; // false = the profiles table has no stick/badge columns yet (exclusive_cosmetics_server.sql not run): fall back to the old behaviour so cosmetics still show
 async function fetchEquip(uid,fresh){
   const none={role:'player',roles:[],stick:0,badge:0};
   if(!sb||typeof uid!=='string'||!UUID_RE.test(uid))return none;
   const c=roleCache.get(uid);if(!fresh&&c&&performance.now()-c.t<300000)return c;
   try{
     let r=await sb.from('profiles').select('role,roles,stick,badge').eq('id',uid).maybeSingle();
-    if(!r.error&&!OPEN_COSMETICS)equipCols=true;
+    if(!r.error)equipCols=true;
     else{r=await sb.from('profiles').select('role,roles').eq('id',uid).maybeSingle(); // stick/badge columns not created yet: still read the role
       if(!r.error&&equipCols){equipCols=false;console.warn('profiles.stick/badge columns are missing - run exclusive_cosmetics_server.sql in Supabase. Using the old client-side sync until then.')}}
     if(r.error)return none;
@@ -1698,7 +1967,6 @@ async function fetchEquip(uid,fresh){
 async function fetchRole(uid,fresh){return roleStamp(await fetchEquip(uid,fresh))}
 // save what you are wearing to your account; the server keeps only what your role allows and tells us what it kept
 async function saveEquip(){
-  if(OPEN_COSMETICS)return; // exclusive build: stick/badge stay on this device and go to other players over the connection
   if(!sb||!myUid||sessAway)return;
   const uid=myUid;
   try{
@@ -1713,18 +1981,23 @@ async function saveEquip(){
   }catch(e){}
   roleCache.delete(uid);
 }
-async function refreshRemote(id){ // re-read this player's role + equipped stick/badge from the database and show exactly that
-  const r=remotes.get(id);if(!r||!r.uid)return;
+function banPeer(peer){bannedPeers.add(peer);if(net){const c=net.conns.get(peer);if(c){try{c.close()}catch(e){}net.conns.delete(peer)}}
+  [...remotes].forEach(([k,r])=>{if(r.peer===peer){const v=voiceCalls.get(k);if(v){try{v.call.close()}catch(e){}voiceCalls.delete(k)}dropRemote(k)}})}
+async function refreshRemote(id){ // ask the lobby server who this connection REALLY is (never what the player claims)
+  const r=remotes.get(id);if(!r||!r.peer)return;
   const now=performance.now();
   if(r.refAt&&now-r.refAt<1500){clearTimeout(r.refT);r.refT=setTimeout(()=>{r.refAt=0;refreshRemote(id)},1600);return}
-  r.refAt=now;const uid=r.uid,e=await fetchEquip(uid,true),rr=remotes.get(id);
-  if(rr&&rr.uid===uid){rr.role=e.role;rr.roles=e.roles;if(equipCols){rr.stick=e.stick;rr.badge=e.badge}roleApply(rr.g,e.role,rr.stick|0,rr.badge|0,e.roles)}
+  r.refAt=now;const peer=r.peer;let w=null;
+  try{const res=await fetch('https://'+PEEROPTS.host+'/who/'+encodeURIComponent(peer),{cache:'no-store'});if(res.ok)w=await res.json()}catch(e){}
+  const rr=remotes.get(id);if(!rr||rr.peer!==peer)return;
+  if(!w){if((rr.whoTry|0)<3){rr.whoTry=(rr.whoTry|0)+1;clearTimeout(rr.refT);rr.refT=setTimeout(()=>{rr.refAt=0;refreshRemote(id)},2000)}return}
+  if(w.banned){banPeer(peer);return}
+  rr.uid=typeof w.uid==='string'?w.uid:null;rr.role=w.role||'player';rr.roles=Array.isArray(w.roles)?w.roles:[];rr.stick=+w.stick|0;rr.badge=+w.badge|0;
+  roleApply(rr.g,rr.role,rr.stick,rr.badge,rr.roles);
 }
-async function setRemoteUid(id,uid){
-  const r=remotes.get(id);if(!r)return;
-  if(typeof uid!=='string'||!UUID_RE.test(uid)){r.uid=null;r.role='player';r.roles=[];if(!OPEN_COSMETICS){r.stick=0;r.badge=0}roleApply(r.g,'player',r.stick|0,r.badge|0,[]);return} // signed out / no account
-  if(r.uid===uid)return;r.uid=uid;r.refAt=0;
-  await refreshRemote(id);
+function setRemoteUid(id,peer){ // the uid a client CLAIMS is never used: the lobby server says who this connection really is
+  const r=remotes.get(id);if(!r||!peer)return;
+  r.peer=peer;refreshRemote(id);
 }
 const vrAcct={email:'',pass:'',msg:''}; // sign-in from inside the VR menu (the desktop account box can't be seen in VR)
 async function vrSign(up){
@@ -1767,7 +2040,7 @@ function paintAcct(user,name){
 }
 // ---- one device per account: the newest sign-in is the active one; an older device gets one friendly prompt (needs profiles.active_session, see the SQL) ----
 const mySess=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Math.random()).slice(2)+Date.now();
-let sessAway=false,sessFor=null,sessReady=false;
+var sessAway=false,sessFor=null,sessReady=false;
 function sessSync(u){
   if(!u){sessFor=null;sessAway=false;sessReady=false;sessHide();return}
   if(sessFor===u.id||sessAway)return;
@@ -1783,6 +2056,10 @@ function sessSeen(v){ // another device took over this account?
   if(!sessFor||!sessReady||sessAway||!v||v===mySess)return;
   sessAway=true;
   try{roleApply(P.g,'player',0,0,[])}catch(e){}
+  try{clearTimeout(joinTimer);resetNet()}catch(e){} // leave the lobby so this device can't keep playing
+  try{const xs=renderer.xr.getSession&&renderer.xr.getSession();if(xs)xs.end()}catch(e){}
+  try{setPlay(false)}catch(e){}
+  try{setStat('Account opened on another device')}catch(e){}
   sessShow();
 }
 async function sessPoll(){
@@ -1791,7 +2068,8 @@ async function sessPoll(){
 }
 async function sessTake(){
   sessAway=false;sessHide();await sessClaim();
-  try{const {data}=await sb.auth.getSession();onAuth(data.session)}catch(e){}
+  try{const {data}=await sb.auth.getSession();await onAuth(data.session)}catch(e){}
+  try{if(!net)joinLobby()}catch(e){}
 }
 function sessHide(){const el=document.getElementById('sessPop');if(el)el.style.display='none'}
 function sessShow(){
@@ -1800,28 +2078,70 @@ function sessShow(){
   let el=document.getElementById('sessPop');
   if(!el){
     el=document.createElement('div');el.id='sessPop';
-    el.style.cssText='position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:99999;background:#1f2430;color:#fff;border:2px solid #ffd54a;border-radius:14px;padding:14px 18px;max-width:92vw;font:15px sans-serif;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.6)';
-    const b='border:0;border-radius:8px;padding:8px 14px;margin:0 4px;font:inherit;cursor:pointer;color:#fff;';
-    el.innerHTML='<div style="margin-bottom:10px">Your account was opened on another device.<br>Want to play here instead?</div><button id="sessYes" style="'+b+'background:#3ecf6a;color:#000">Play here</button><button id="sessNo" style="'+b+'background:#555">Not now</button>';
+    el.style.cssText='position:fixed;inset:0;z-index:2147483001;display:flex;align-items:center;justify-content:center;background:rgba(13,17,23,.92);color:#fff;font:16px system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box';
+    el.innerHTML='<div style="max-width:420px"><div style="font-size:20px;margin-bottom:10px">Your account was opened on another device</div><div style="margin-bottom:18px;color:#ccc">Only one device or tab can play at a time. Play here instead?</div><button id="sessYes" style="border:0;border-radius:10px;padding:12px 22px;font:inherit;font-weight:700;cursor:pointer;background:#3ecf6a;color:#000">Play here</button></div>';
     document.body.appendChild(el);
+    ['keydown','keyup','keypress','mousedown','mouseup','pointerdown','pointerup','touchstart','touchend','wheel'].forEach(ev=>el.addEventListener(ev,e=>e.stopPropagation())); // the game must not hear taps made on this screen
     document.getElementById('sessYes').addEventListener('click',sessTake);
-    document.getElementById('sessNo').addEventListener('click',sessHide);
   }
-  el.style.display='';
+  el.style.display='flex';
 }
+// ---------- sign-in wall: you need an account to play ----------
+let wallEl=null,wallWait=null,authWas=false;
+function authWall(signedIn){
+  if(!wallEl){
+    const st=document.createElement('style');
+    st.textContent="#authwall{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:#0d1117;overflow-y:auto;touch-action:pan-y;-webkit-user-select:text;user-select:text;font-family:'Press Start 2P',Pixelify,WebTag,system-ui,sans-serif;color:#fff;text-align:center}"+
+    "#authwall .wbox{width:min(420px,92vw);box-sizing:border-box;padding:24px 20px;margin:auto}"+
+    "#authwall .wt{font-size:28px;color:#ffd54a;margin-bottom:14px}#authwall .ws{font-size:13px;line-height:1.7;margin-bottom:16px;color:#ddd}"+
+    "#authwall input{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:14px;border:3px solid #f59e0b;border-radius:10px;background:#111;color:#fff;font-size:16px;font-family:system-ui,sans-serif;outline:none;-webkit-user-select:text;user-select:text}"+
+    "#authwall .wrow{display:flex;gap:8px;margin:8px 0}#authwall button{flex:1;padding:14px 8px;border:0;border-radius:10px;font:13px 'Press Start 2P',Pixelify,WebTag,sans-serif;cursor:pointer;color:#000;background:#ffd54a}"+
+    "#authwall button:disabled{opacity:.5}#authwall #wUp{background:#3ecf6a}#authwall #wDc{background:#5865f2;color:#fff}#authwall #wGg{background:#fff}"+
+    "#authwall .wor{color:#888;font-size:11px;margin:10px 0}#authwall .wm{font-size:11px;line-height:1.7;color:#ffd54a;min-height:18px;margin-top:10px}";
+    document.head.appendChild(st);
+    wallEl=document.createElement('div');wallEl.id='authwall';
+    wallEl.innerHTML='<div class="wbox"><div class="wt">WEB TAG</div><div class="ws">Sign in with Discord or Google<br>to play</div>'+
+      '<div id="wCheck" class="wm">Checking login...</div>'+
+      '<div id="wForm" style="display:none"><input id="wEmail" style="display:none" type="email" placeholder="Email" autocomplete="email" autocapitalize="off" spellcheck="false"><input id="wPass" style="display:none" type="password" placeholder="Password" autocomplete="current-password">'+
+      '<div class="wrow" style="display:none"><button id="wIn">Sign in</button><button id="wUp">Sign up</button></div>'+
+      '<div class="wrow"><button id="wDc">Discord</button><button id="wGg">Google</button></div></div><div id="wMsg" class="wm"></div></div>';
+    document.body.appendChild(wallEl);
+    // the game must not hear typing or taps made on the wall
+    ['keydown','keyup','keypress','mousedown','mouseup','click','pointerdown','pointerup','touchstart','touchend','wheel'].forEach(ev=>wallEl.addEventListener(ev,e=>e.stopPropagation()));
+    const $w=id=>wallEl.querySelector('#'+id),msg=t=>{$w('wMsg').textContent=t},btns=[...wallEl.querySelectorAll('button')];
+    const busy=v=>btns.forEach(b=>b.disabled=v),creds=()=>({email:$w('wEmail').value.trim(),password:$w('wPass').value});
+    const run=async fn=>{if(!sb){msg('Accounts failed to load. Refresh the page.');return}busy(true);msg('');try{await fn()}catch(e){msg('Something went wrong. Try again.')}busy(false)};
+    $w('wIn').addEventListener('click',()=>run(async()=>{const c=creds();if(!c.email||!c.password){msg('Enter your email and password');return}const {error}=await sb.auth.signInWithPassword(c);if(error)msg(error.message)}));
+    $w('wUp').addEventListener('click',()=>run(async()=>{const c=creds();if(!c.email||!c.password){msg('Enter an email and a password');return}const {data,error}=await sb.auth.signUp(c);if(error)msg(error.message);else if(!data.session)msg('Check your email to confirm, then sign in')}));
+    const oauth=provider=>run(async()=>{const {error}=await sb.auth.signInWithOAuth({provider,options:{redirectTo:location.origin+location.pathname}});if(error)msg(error.message)});
+    $w('wDc').addEventListener('click',()=>oauth('discord'));$w('wGg').addEventListener('click',()=>oauth('google'));
+    ['wEmail','wPass'].forEach(id=>$w(id).addEventListener('keydown',e=>{if(e.key==='Enter')$w('wIn').click()}));
+    // if the login check never answers, show the form anyway
+    wallWait=setTimeout(()=>{$w('wCheck').style.display='none';$w('wForm').style.display='block';if(!sb)msg('Accounts failed to load. Refresh the page.')},6000);
+  }
+  if(signedIn){clearTimeout(wallWait);wallEl.style.display='none';const pw=wallEl.querySelector('#wPass');if(pw)pw.value='';return}
+  wallEl.style.display='flex';
+  if(authWall.first){authWall.first=false;return} // very first call: stay on "Checking login..." until Supabase answers
+  clearTimeout(wallWait);wallEl.querySelector('#wCheck').style.display='none';wallEl.querySelector('#wForm').style.display='block';
+  // signed out while playing: leave pointer lock and VR
+  try{if(document.pointerLockElement)document.exitPointerLock()}catch(e){}
+  try{const ss=renderer.xr.getSession&&renderer.xr.getSession();if(ss)ss.end().catch(()=>{})}catch(e){}
+}
+authWall.first=true;authWall(false); // starts covered until we know whether you're signed in
 async function onAuth(session){
-  const u=session&&session.user;myUid=u?u.id:null;sessSync(u);
+  const u=session&&session.user;myUid=u?u.id:null;myTok=u&&session.access_token?session.access_token:null;authWall(!!u);sessSync(u);
   const eq=u?await fetchEquip(u.id,true):{role:'player',roles:[],stick:0,badge:0};
-  myRole=eq.role;myRoles=roleList(eq.role,eq.roles);if(equipCols){stickOn=eq.stick;badgeOn=eq.badge}else if(!u&&!OPEN_COSMETICS){stickOn=0;badgeOn=0} // your equipped stick/badge are stored on your account, not on this device
+  myRole=eq.role;myRoles=roleList(eq.role,eq.roles);if(equipCols){stickOn=eq.stick;badgeOn=eq.badge}else if(!u){stickOn=0;badgeOn=0} // your equipped stick/badge are stored on your account, not on this device
   if(amBanned()){stickOn=0;badgeOn=0}document.body.classList.toggle('banned',amBanned());
-  roleApply(P.g,myRole,stickOn,badgeOn,myRoles);paintAcct(u,u&&discordName(u));if(u)showDbg('server: role '+myRole+(myRoles.length>1?' + '+myRoles.filter(x=>x!==myRole).join(','):'')+(equipCols?', stick '+eq.stick+', badge '+eq.badge:(OPEN_COSMETICS?', all cosmetics unlocked':', stick/badge columns MISSING - run exclusive_cosmetics_server.sql')));if(u){loadOutfit(u.id);syncUsername(u.id)}
+  roleApply(P.g,myRole,stickOn,badgeOn,myRoles);paintAcct(u,u&&discordName(u));if(u)showDbg('server: role '+myRole+(myRoles.length>1?' + '+myRoles.filter(x=>x!==myRole).join(','):'')+(equipCols?', stick '+eq.stick+', badge '+eq.badge:', stick/badge columns MISSING - run exclusive_cosmetics_server.sql'));if(u){loadOutfit(u.id);syncUsername(u.id)}
   netSend({t:'role',uid:myUid});
   if(amBanned()){ // kick from multiplayer: close the menu, drop every connection, and stay offline
     try{setMenu(false)}catch(e){}
     try{clearTimeout(joinTimer);resetNet()}catch(e){}
     setStat('This account is banned from multiplayer');
-  }else if(!net&&wasBanned){try{joinLobby()}catch(e){}}
-  wasBanned=amBanned();LB.sig=''; // repaint the leaderboard (red + BANNED)
+  }else if(!u){try{clearTimeout(joinTimer);resetNet()}catch(e){}setStat('Sign in to play');
+  }else if(!net&&(wasBanned||!authWas)){try{joinLobby()}catch(e){}} // connect right after signing in
+  wasBanned=amBanned();authWas=!!u;LB.sig=''; // repaint the leaderboard (red + BANNED)
 }
 if(sb){
   ['acctEmail','acctPass'].forEach(i=>['keydown','keyup'].forEach(ev=>$(i).addEventListener(ev,e=>{e.stopPropagation();if(ev==='keydown'&&e.key==='Enter')$('acctIn').click()})));
@@ -2131,46 +2451,6 @@ warnPlane.position.set(0,0.13,-1.2);warnPlane.renderOrder=21;warnPlane.visible=f
 let warnT=0;renderer.xr.addEventListener('sessionstart',()=>{warnT=10});
 function warnTick(dt){if(warnT>0)warnT-=dt;warnPlane.visible=renderer.xr.isPresenting&&warnT>0}
 function gameTick(dt){if(net&&net.host)hostTick(dt);applyLooks();hudTick();warnTick(dt)}
-// ---------- update timer: when a newer index.html is pushed, count down 10 minutes, then refresh ----------
-const UPD_CHECK_MS=60000,UPD_COUNT_MS=600000,UPD_LAST_MS=180000; // check every minute, 10 min countdown, 3 min limit for a lone untagged player
-const updLoaded=Date.parse(document.lastModified); // when the copy you're playing was published
-let updAt=0,updLoneAt=0,updGone=false,updText='';
-async function updCheck(){
-  if(updAt)return;
-  try{const r=await fetch(location.pathname+'?check='+Date.now(),{method:'HEAD',cache:'no-store'});
-    const m=Date.parse(r.headers.get('last-modified'));
-    if(r.ok&&m>updLoaded+5000)updAt=Date.now()+UPD_COUNT_MS;
-  }catch(e){}
-}
-setInterval(updCheck,UPD_CHECK_MS);setTimeout(updCheck,5000);
-const updDiv=document.createElement('div');
-updDiv.style.cssText='position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:9999;background:rgba(0,0,0,.8);color:#ffd54a;border:3px solid #ffd54a;border-radius:10px;padding:8px 14px;font:bold 15px sans-serif;text-align:center;pointer-events:none;display:none';
-document.body.appendChild(updDiv);
-const updCv=document.createElement('canvas');updCv.width=640;updCv.height=80;
-const updTex=new THREE.CanvasTexture(updCv);updTex.colorSpace=THREE.SRGBColorSpace;
-const updPlane=new THREE.Mesh(new THREE.PlaneGeometry(0.56,0.07),new THREE.MeshBasicMaterial({map:updTex,transparent:true,depthTest:false,fog:false}));
-updPlane.position.set(0,0.23,-1.2);updPlane.renderOrder=22;updPlane.visible=false;cam.add(updPlane);
-function updShow(t){
-  updDiv.style.display='block';updPlane.visible=renderer.xr.isPresenting;
-  if(t===updText)return;updText=t;updDiv.textContent=t;
-  const x=updCv.getContext('2d');x.clearRect(0,0,640,80);x.fillStyle='rgba(0,0,0,.8)';x.fillRect(0,0,640,80);
-  x.fillStyle='#ffd54a';x.font='bold 30px sans-serif';x.textAlign='center';x.fillText(t,320,51,620);updTex.needsUpdate=true;
-}
-function updReload(){
-  updGone=true;const u=new URL(location.href);u.searchParams.set('v',Date.now());location.replace(u); // new address so an old cached copy isn't reused
-}
-setInterval(()=>{
-  if(!updAt||updGone)return;
-  const left=updAt-Date.now();
-  if(left>0){const sec=Math.ceil(left/1000);updShow('New update! Refresh now, or it refreshes in '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'));return}
-  // time's up: only an infection round in progress can delay it (classic tag has no round end)
-  if(!(game.mode==='tag'&&game.phase==='play'&&infectionMode()))return updReload();
-  const untagged=[myId(),...remotes.keys()].filter(id=>!game.tagged.has(id)).length;
-  if(untagged!==1){updLoneAt=0;updShow('Update ready: refreshing after this round');return}
-  if(!updLoneAt)updLoneAt=Date.now();
-  if(Date.now()-updLoneAt>=UPD_LAST_MS)return updReload();
-  updShow('Update ready: refreshing after this round');
-},1000);
 // host-only mode picker (desktop panel)
 const gmSel=$('gm');
 function refreshGM(){gmSel.value=game.mode;gmSel.disabled=!isHost()||modeLeft()>0;$('gmnote').textContent=isHost()?(modeLeft()>0?'Mode can be changed again in '+fmtT(modeLeft())+'.':'Host controls: Casual or Tag. Tag uses classic tag with 1-3 players and infection tag with 4 or more.'):'Only the host can change the game mode.'}
@@ -2248,7 +2528,7 @@ if(/[?&]touch=1/.test(location.search)||(matchMedia('(hover:none) and (pointer:c
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&on)keepAwake()});
   const enterFS=()=>{if(fsReq&&!isFS()){try{const r=fsReq.call(de,{navigationUI:'hide'});r&&r.catch&&r.catch(()=>{})}catch(e){}}keepAwake()};
   const exitFS=()=>{try{const r=fsExit&&fsExit.call(document);r&&r.catch&&r.catch(()=>{})}catch(e){}};
-  cv.requestPointerLock=()=>{setPlay(true);enterFS()};
+  cv.requestPointerLock=()=>{if(!myUid||sessAway)return;setPlay(true);enterFS()};
   document.exitPointerLock=()=>setPlay(false);
   const press=code=>{dispatchEvent(new KeyboardEvent('keydown',{code}));setTimeout(()=>dispatchEvent(new KeyboardEvent('keyup',{code})),120)};
   const add=(id,text,css,parent=ui)=>{const d=document.createElement('div');d.id=id;d.textContent=text;d.style.cssText=css;if(!/^t(look|move|stick|knob)$/.test(id))d.className='b';parent.appendChild(d);return d};
@@ -2596,8 +2876,8 @@ menuG.add(menuMesh);menuG.visible=false;scene.add(menuG);
 // Records every bone of the player model (local pos/rot/scale) plus the gorilla's root transform. Export builds a fresh copy of
 // Playermodel.glb (skinned, textured) per recorded player and bakes the take on as animation. Any gorilla holding a Secret Stick gets it on the right hand in the file.
 const MOCAP_FPS=60,MOCAP_MAX=36000,MOCAP_BINARY=true; // MOCAP_BINARY=false -> plain .gltf instead of .glb
-const mocap={rec:false,busy:false,bones:[],times:[],data:[],rem:new Map(),t0:0,next:0,msg:'',map:false,players:false,head:false,eye:[]};
-try{mocap.map=localStorage.getItem('monkeMocapMap')==='1';mocap.players=localStorage.getItem('monkeMocapPlayers')==='1';mocap.head=localStorage.getItem('monkeMocapHead')==='1'}catch(e){}
+const mocap={rec:false,busy:false,bones:[],times:[],data:[],rem:new Map(),t0:0,next:0,msg:'',map:false,players:false};
+try{mocap.map=localStorage.getItem('monkeMocapMap')==='1';mocap.players=localStorage.getItem('monkeMocapPlayers')==='1'}catch(e){}
 const mocapSay=m=>{mocap.msg=m};
 const mocapSecs=()=>mocap.times.length?mocap.times[mocap.times.length-1].toFixed(1):'0.0';
 // walk a gorilla's model but skip hats and the stick so bone/mesh order always matches a clean copy of Playermodel.glb
@@ -2617,16 +2897,15 @@ function mocapGear(g,bones,old){
   const items=[g.hatObj,g.stickObj,g.cmicObj,g.badgeObj,g.tag,...(g.shirtObjs||[])].filter(o=>o&&o.parent);
   const key=items.map(o=>o.uuid).join();
   if(old&&old.key===key)return old;
-  const bodyMap=(old&&old.bodyMap)||new Map(),anim=(old&&old.anim)||new Map(); // for colours that change during the take
   let body=old&&old.body; // body colours are taken when the player first shows up in the take
-  if(!body){body=[];mocapWalk(g.model,o=>{if(o.isMesh){const c=Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone();body.push(c);bodyMap.set(o,c)}},g)}
-  return{key,body,bodyMap,anim,items:items.map(o=>{const c=mocapCopy(o);c.visible=true;return{i:bones.indexOf(o.parent),o:c,src:o}})};
+  if(!body){body=[];mocapWalk(g.model,o=>{if(o.isMesh)body.push(Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone())},g)}
+  return{key,body,items:items.map(o=>{const c=mocapCopy(o);c.visible=true;return{i:bones.indexOf(o.parent),o:c}})};
 }
 // every visible thing the game built in code (mirror, leaderboard, signs, desk, lanterns, lights...), as it was when recording started
 function mocapWorld(){
   const w=new THREE.Group();w.name='Game_Objects';
   for(const o of scene.children){
-    if(!o.visible||o.isLight||o===rig||o===mapGltf.scene||o===menuG||o===kb.g||o===selfMirror||o===LB.g||o.userData.isGorilla||o.userData.mocapCam)continue;
+    if(!o.visible||o.isLight||o===rig||o===mapGltf.scene||o===menuG||o===kb.g||o===selfMirror||o===LB.g||o.userData.isGorilla||o.userData.mocapCam||o.userData.noMocap)continue;
     w.add(mocapCopy(o));
   }
   const inst=[],lines=[];w.traverse(o=>{if(o.isInstancedMesh)inst.push(o);else if(o.isLineSegments)lines.push(o)});
@@ -2652,107 +2931,9 @@ function mocapBoard(){
   const g=mocapCopy(LB.g),face=g.children[LB.g.children.indexOf(LB.face)],tx=new THREE.CanvasTexture(mocap.lbCv);
   tx.colorSpace=THREE.SRGBColorSpace;face.material=new THREE.MeshBasicMaterial({map:tx});g.name='Leaderboard';return g;
 }
-// speaker icons on the exported board: one small panel per row, shown only while that player talks
-function mocapSpeakers(board,tracks,t0){
-  const face=board.children[LB.g.children.indexOf(LB.face)];
-  const T=mocap.talk.map(f=>Math.max(0,f[0]-t0)),k=LB_BW/LB_W;
-  const c=document.createElement('canvas');c.width=36;c.height=32;const x=c.getContext('2d');
-  x.fillStyle='#24602e';x.fillRect(0,0,36,32);lbSpeaker(x,17,16);const map=new THREE.CanvasTexture(c);map.colorSpace=THREE.SRGBColorSpace;
-  (mocap.lbIds||[]).forEach((id,i)=>{
-    const on=mocap.talk.map(f=>f[1].includes(id));if(!on.includes(true))return;
-    const m=new THREE.Mesh(new THREE.PlaneGeometry(36*k,32*k),new THREE.MeshBasicMaterial({map}));m.name='Speaker_'+i;
-    m.position.set((304-LB_W/2)*k,(LB_H/2-(LB_Y+i*LB_ROW+20))*k,0.002);m.scale.setScalar(on[0]?1:0);face.add(m);
-    tracks.push(new THREE.VectorKeyframeTrack(m.uuid+'.scale',T,on.flatMap(v=>v?[1,1,1]:[0,0,0]),THREE.InterpolateDiscrete));
-  });
-}
-// the game's lights. glTF has no sky light, so the sky/ground fill is approximated with six soft suns
-function mocapLights(exScene){
-  const add=(name,color,power,dir)=>{
-    const l=new THREE.DirectionalLight(color,power*683);l.name=name; // 683: Blender divides by this on import
-    l.position.copy(dir);l.lookAt(0,0,0);l.target.position.set(0,0,-1);l.add(l.target);exScene.add(l);
-  };
-  const hemi=scene.children.find(o=>o.isHemisphereLight);
-  add('WebTag_Sun',sun.color.clone(),sun.intensity,sun.position.clone());
-  if(!hemi)return;
-  const mid=hemi.color.clone().lerp(hemi.groundColor,0.5),p=hemi.intensity;
-  add('WebTag_Sky',hemi.color.clone(),p,new THREE.Vector3(0,100,0));
-  add('WebTag_Ground',hemi.groundColor.clone(),p,new THREE.Vector3(0,-100,0));
-  [[1,0],[-1,0],[0,1],[0,-1]].forEach(([a,b],i)=>add('WebTag_Side'+i,mid.clone(),p,new THREE.Vector3(a*100,0,b*100)));
-}
-// Blender script that makes the render match the game exactly (sky light, background, colours)
-const MOCAP_PY=String.raw`import bpy, math
-from mathutils import Vector
-
-def lin(h):
-    def f(c):
-        c /= 255
-        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-    return tuple(f((h >> s) & 255) for s in (16, 8, 0))
-
-SKY, GROUND, BACKGROUND = lin(0xffffff), lin(0x6a8a4a), lin(0x9fd3f5)
-HEMI, SUN = 1.2, 2.2
-scene = bpy.context.scene
-
-for o in list(bpy.data.objects):
-    if o.type == 'LIGHT' and (o.name.startswith('WebTag_') or o.name == 'Light'):
-        bpy.data.objects.remove(o, do_unlink=True)
-
-data = bpy.data.lights.new('WebTag_Sun', 'SUN')
-data.energy = SUN
-data.color = (1, 1, 1)
-data.use_shadow = False
-sun = bpy.data.objects.new('WebTag_Sun', data)
-scene.collection.objects.link(sun)
-sun.rotation_euler = Vector((50, -30, 100)).to_track_quat('Z', 'Y').to_euler()
-
-world = bpy.data.worlds.new('WebTag_World')
-scene.world = world
-world.use_nodes = True
-nt = world.node_tree
-nt.nodes.clear()
-N = nt.nodes.new
-
-def math_node(op, a, b):
-    n = N('ShaderNodeMath')
-    n.operation = op
-    for i, v in enumerate((a, b)):
-        if isinstance(v, (int, float)):
-            n.inputs[i].default_value = v
-        else:
-            nt.links.new(v, n.inputs[i])
-    return n.outputs[0]
-
-coord = N('ShaderNodeTexCoord')
-xyz = N('ShaderNodeSeparateXYZ')
-nt.links.new(coord.outputs['Generated'], xyz.inputs[0])
-rgb = N('ShaderNodeCombineColor')
-for i in range(3):
-    base = HEMI * (SKY[i] + GROUND[i]) / (2 * math.pi)
-    slope = HEMI * (SKY[i] - GROUND[i]) * 3 / (4 * math.pi)
-    nt.links.new(math_node('ADD', math_node('MULTIPLY', xyz.outputs['Z'], slope), base), rgb.inputs[i])
-
-light_bg = N('ShaderNodeBackground')
-nt.links.new(rgb.outputs[0], light_bg.inputs['Color'])
-sky_bg = N('ShaderNodeBackground')
-sky_bg.inputs['Color'].default_value = (*BACKGROUND, 1)
-path = N('ShaderNodeLightPath')
-mix = N('ShaderNodeMixShader')
-nt.links.new(path.outputs['Is Camera Ray'], mix.inputs['Fac'])
-nt.links.new(light_bg.outputs[0], mix.inputs[1])
-nt.links.new(sky_bg.outputs[0], mix.inputs[2])
-out = N('ShaderNodeOutputWorld')
-nt.links.new(mix.outputs[0], out.inputs['Surface'])
-
-scene.view_settings.view_transform = 'Standard'
-scene.view_settings.look = 'None'
-scene.view_settings.exposure = 0
-scene.view_settings.gamma = 1
-print('WEB TAG lighting applied')
-`;
 function mocapExtraSample(tt){
   const n=1+remotes.size; // keep the board with the most players seen during the take
-  if(LB.sig!==mocap.lbSig&&n>=mocap.lbN){const c=mocap.lbCv||(mocap.lbCv=document.createElement('canvas'));c.width=LB.cv.width;c.height=LB.cv.height;lbDraw(c);mocap.lbSig=LB.sig;mocap.lbN=n;mocap.lbIds=lbRows().map(r=>r.id)}
-  mocap.talk.push([tt,lbRows().filter(r=>r.talk).map(r=>r.id)]);
+  if(LB.sig!==mocap.lbSig&&n>=mocap.lbN){const c=mocap.lbCv||(mocap.lbCv=document.createElement('canvas'));c.width=LB.cv.width;c.height=LB.cv.height;lbDraw(c);mocap.lbSig=LB.sig;mocap.lbN=n}
   const cm=mocapCamObj();if(cm)mocap.cam.push([tt,cm.visible,...cm.position.toArray(),...cm.quaternion.toArray(),...cm.scale.toArray()]);
 }
 function mocapCamera(exScene,tracks,t0){
@@ -2766,118 +2947,18 @@ function mocapStart(){
   const bones=mocapBonesOf(P.g);
   if(!bones.length){mocapSay('No bones found on the model');return}
   mocap.rec=true;mocap.bones=bones;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocap.t0=performance.now();mocap.next=mocap.t0;
-  mocap.gear=null;mocap.lbCv=null;mocap.lbSig=null;mocap.lbN=0;mocap.cam=[];mocap.talk=[];mocap.lbIds=[];mocap.eye=[];
+  mocap.gear=null;mocap.lbCv=null;mocap.lbSig=null;mocap.lbN=0;mocap.cam=[];
   try{mocap.world=mocapWorld()}catch(e){console.warn('mocap world copy failed',e);mocap.world=null}
   mocapSay('Recording...');
 }
 function mocapStop(){mocap.rec=false;mocapSay(mocap.times.length?'Take saved: '+mocap.times.length+' frames':'Nothing recorded')}
 function mocapToggle(){if(mocap.busy)return;mocap.rec?mocapStop():mocapStart()}
-function mocapClear(){if(mocap.busy)return;mocap.rec=false;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocap.world=mocap.gear=mocap.lbCv=null;mocap.cam=[];mocap.eye=[];mocapSay('Take cleared')}
+function mocapClear(){if(mocap.busy)return;mocap.rec=false;mocap.times=[];mocap.data=[];mocap.rem=new Map();mocap.world=mocap.gear=mocap.lbCv=null;mocap.cam=[];mocapSay('Take cleared')}
 function mocapSample(g,bones){
   const a=new Float32Array((bones.length+1)*10);let k=0;
   const put=o=>{a[k++]=o.position.x;a[k++]=o.position.y;a[k++]=o.position.z;a[k++]=o.quaternion.x;a[k++]=o.quaternion.y;a[k++]=o.quaternion.z;a[k++]=o.quaternion.w;a[k++]=o.scale.x;a[k++]=o.scale.y;a[k++]=o.scale.z};
   put(g.group);bones.forEach(put);return a;
 }
-// where your eyes are and where you're looking: the headset in VR, the first-person view on PC
-function mocapEye(){
-  const p=V(),q=new THREE.Quaternion();
-  if(renderer.xr.isPresenting){
-    const xc=renderer.xr.getCamera();rig.updateMatrixWorld(true);
-    rig.localToWorld(p.copy(xc.position)).sub(tpOff); // take the third-person pull-back off
-    rig.getWorldQuaternion(q).multiply(xc.quaternion);
-  }else{
-    P.g.rig.head.updateWorldMatrix(true,false);P.g.rig.head.getWorldPosition(p);
-    p.add(V().copy(EYE_OFF).applyQuaternion(P.g.group.quaternion).multiplyScalar(SIZE));
-    q.setFromEuler(new THREE.Euler(P.pitch,P.yaw,0,'YXZ'));
-  }
-  return[...p.toArray(),...q.toArray()];
-}
-// adds the Head_Camera and hides your own head (the game hides it from your own view too)
-function mocapHeadCam(exScene,tracks,times){
-  const c=new THREE.PerspectiveCamera(75,16/9,0.01,500);c.name='Head_Camera';exScene.add(c);
-  const e=mocap.eye;c.position.fromArray(e[0],0);c.quaternion.fromArray(e[0],3);
-  tracks.push(new THREE.VectorKeyframeTrack(c.uuid+'.position',times,e.flatMap(f=>f.slice(0,3))),
-              new THREE.QuaternionKeyframeTrack(c.uuid+'.quaternion',times,e.flatMap(f=>f.slice(3,7))));
-  const me=exScene.getObjectByName('Monke'),bones=[];me.traverse(o=>{if(o.isBone)bones.push(o)});
-  const head=bones[mocap.bones.indexOf(P.g.rig.head)];if(!head)return;
-  const tr=tracks.find(t=>t.name===head.uuid+'.scale');if(tr)for(let i=0;i<tr.values.length;i++)tr.values[i]*=0.0001;
-  head.scale.multiplyScalar(0.0001);
-}
-// remembers every colour change (rainbow fur, tagged red, flashing stick) on one gorilla
-function mocapColors(gear,tt){
-  const list=x=>Array.isArray(x)?x:[x],r=v=>Math.round(v*1e4)/1e4;
-  const note=(live,exp)=>{
-    if(!live||!exp||!live.color)return;
-    const e=live.emissive,v=[r(live.color.r),r(live.color.g),r(live.color.b),live.map?1:0,e?r(e.r):0,e?r(e.g):0,e?r(e.b):0];
-    let a=gear.anim.get(exp);
-    if(!a){gear.anim.set(exp,{k:[[tt,...v]],v:String(v),last:tt,map:live.map});return}
-    if(live.map)a.map=live.map;
-    if(String(v)!==a.v){const prev=a.k[a.k.length-1];if(prev[0]<a.last)a.k.push([a.last,...prev.slice(1)]);a.k.push([tt,...v]);a.v=String(v)}
-    a.last=tt;
-  };
-  gear.bodyMap.forEach((exp,mesh)=>{const x=list(exp);list(mesh.material).forEach((m,i)=>note(m,x[i]))});
-  gear.items.forEach(it=>{const a=[],b=[];it.src.traverse(o=>{if(o.material)a.push(...list(o.material))});it.o.traverse(o=>{if(o.material)b.push(...list(o.material))});a.forEach((m,i)=>note(m,b[i]))});
-}
-// names the materials that change colour and returns their keyframes for the Blender script
-function mocapColorData(gears,t0,id){
-  const out={};let n=0;
-  gears.forEach(g=>g.anim.forEach((a,exp)=>{
-    if(a.k.length<2)return;
-    exp.name='WebTag_'+id+'_'+(n++);if(a.map)exp.map=a.map;
-    out[exp.name]=a.k.map(k=>[Math.round(Math.max(0,k[0]-t0)*1e4)/1e4,...k.slice(1)]);
-  }));
-  return out;
-}
-const MOCAP_PY_COLORS=String.raw`
-def animate(name, keys):
-    mat = bpy.data.materials.get(name)
-    if not mat or not mat.use_nodes:
-        print('Missing material', name)
-        return
-    nt = mat.node_tree
-    shader = next((n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'), None)
-    target = shader.inputs['Base Color'] if shader else None
-    if target is None:
-        other = next((n for n in nt.nodes if n.type in ('EMISSION', 'BACKGROUND')), None)
-        if other is None:
-            return
-        target = other.inputs['Color']
-    tex = next((n for n in nt.nodes if n.type == 'TEX_IMAGE'), None)
-    rgb = nt.nodes.new('ShaderNodeRGB')
-    mix = None
-    if tex:
-        mix = nt.nodes.new('ShaderNodeMix')
-        mix.data_type = 'RGBA'
-        mix.blend_type = 'MULTIPLY'
-        nt.links.new(rgb.outputs[0], mix.inputs[6])
-        nt.links.new(tex.outputs['Color'], mix.inputs[7])
-        nt.links.new(mix.outputs[2], target)
-    else:
-        nt.links.new(rgb.outputs[0], target)
-    glow = None
-    if shader and any(any(k[5:8]) for k in keys):
-        glow = shader.inputs.get('Emission Color') or shader.inputs.get('Emission')
-        for link in list(glow.links):
-            nt.links.remove(link)
-        if 'Emission Strength' in shader.inputs:
-            shader.inputs['Emission Strength'].default_value = 1
-
-    fps = scene.render.fps / scene.render.fps_base
-    for t, r, g, b, use_map, er, eg, eb in keys:
-        frame = t * fps
-        rgb.outputs[0].default_value = (r, g, b, 1)
-        rgb.outputs[0].keyframe_insert('default_value', frame=frame)
-        if mix:
-            mix.inputs[0].default_value = use_map
-            mix.inputs[0].keyframe_insert('default_value', frame=frame)
-        if glow:
-            glow.default_value = (er, eg, eb, 1)
-            glow.keyframe_insert('default_value', frame=frame)
-
-for name, keys in COLORS.items():
-    animate(name, keys)
-print('WEB TAG colours animated:', len(COLORS))
-`;
 function mocapTick(){ // runs after stepPlayer/stepVR and stepRemotes, so every rig is already posed for this frame
   if(!mocap.rec)return;
   if(!isOwner()){mocapStop();return} // Mocap is owner-only
@@ -2885,13 +2966,12 @@ function mocapTick(){ // runs after stepPlayer/stepVR and stepRemotes, so every 
   mocap.next=Math.max(mocap.next+1000/MOCAP_FPS,now-1000/MOCAP_FPS);
   const tt=(now-mocap.t0)/1000;
   mocap.times.push(tt);mocap.data.push(mocapSample(P.g,mocap.bones));
-  mocap.eye.push(mocapEye());
-  mocap.gear=mocapGear(P.g,mocap.bones,mocap.gear);mocapColors(mocap.gear,tt);mocapExtraSample(tt);
+  mocap.gear=mocapGear(P.g,mocap.bones,mocap.gear);mocapExtraSample(tt);
   if(mocap.players)remotes.forEach(r=>{
     if(!r.g||!r.g.model)return;
     let e=mocap.rem.get(r);
     if(!e){const bones=mocapBonesOf(r.g);if(!bones.length)return;e={g:r.g,name:r.name||'Monke',bones,times:[],data:[]};mocap.rem.set(r,e)}
-    if(r.name)e.name=r.name;e.gear=mocapGear(r.g,e.bones,e.gear);mocapColors(e.gear,tt);e.times.push(tt);e.data.push(mocapSample(r.g,e.bones));
+    if(r.name)e.name=r.name;e.gear=mocapGear(r.g,e.bones,e.gear);e.times.push(tt);e.data.push(mocapSample(r.g,e.bones));
   });
   if(mocap.times.length>=MOCAP_MAX){mocapStop();mocapSay('Hit the length limit, take stopped')}
 }
@@ -2941,18 +3021,12 @@ function mocapExport(){
       mocapActor(exScene,tracks,e.gear,'Player_'+String(e.name||'Monke').replace(/[^\w-]/g,'_'),e.times.map(t=>Math.max(0,t-t0)),e.data,total,true);others++;
     });
     if(useMap){const m=mapGltf.scene.clone(true);m.name='Map';exScene.add(m)} // same world transform as the live map, so the take lines up with it
-    if(useWorld){if(mocap.world)exScene.add(mocap.world.clone(true));const board=mocapBoard();exScene.add(board);mocapSpeakers(board,tracks,t0);mocapCamera(exScene,tracks,t0)}
-    mocapLights(exScene);
-    const gears=[mocap.gear];if(mocap.players)mocap.rem.forEach(e=>{if(e.times.length>1)gears.push(e.gear)});
-    const colors=mocapColorData(gears,t0,Date.now().toString(36));
-    const py=MOCAP_PY+"\nimport json\nCOLORS = json.loads(r'''"+JSON.stringify(colors)+"''')\n"+MOCAP_PY_COLORS;
-    if(mocap.head)mocapHeadCam(exScene,tracks,times);
+    if(useWorld){if(mocap.world)exScene.add(mocap.world.clone(true));exScene.add(mocapBoard());mocapCamera(exScene,tracks,t0)}
     const clip=new THREE.AnimationClip('Mocap',-1,tracks);
     new GLTFExporter().parse(exScene,res=>{
       const stamp=Date.now()+(useMap?'-map':'')+(others?'-players':'');
       if(MOCAP_BINARY)mocapDownload(res,'webtag-mocap-'+stamp+'.glb','model/gltf-binary');
       else mocapDownload(JSON.stringify(res),'webtag-mocap-'+stamp+'.gltf','model/gltf+json');
-      setTimeout(()=>mocapDownload(py,'webtag-lighting.py','text/x-python'),800);
       mocap.busy=false;mocapSay('Exported '+n+' frames'+(others?' + '+others+' player'+(others>1?'s':''):'')+(mocap.map&&lvl===1?' (some objects skipped)':mocap.map&&lvl>1?' (map skipped)':''));
     },err=>{console.error(err);if(lvl<2){run(lvl+1);return}mocap.busy=false;mocapSay('Export failed: '+String((err&&err.message)||err).slice(0,40))},
     {binary:MOCAP_BINARY,animations:[clip],trs:true});
@@ -2980,14 +3054,14 @@ function cosBtnsFor(){ // non-owner accounts: one button per role they hold (mod
   else if(ids.length===3){b.push({id:ids[1],x:40,y:470,w:212,h:44});b.push({id:ids[2],x:260,y:470,w:212,h:44})}
   return COS_BTNS.slice(0,-1).concat(b)}
 const COS_BTNS_OWN=COS_BTNS.slice(0,-1).concat([{id:'back',x:40,y:420,w:136,h:44},{id:'stick',x:184,y:420,w:136,h:44},{id:'ostick',x:328,y:420,w:144,h:44},{id:'obadge',x:40,y:470,w:212,h:44},{id:'ccbadge',x:260,y:470,w:212,h:44}]); // owners own every exclusive cosmetic: stick, Owner stick, Owner badge and CC badge (second row)
-const MOCAP_BTNS=[{id:'mc_rec',x:40,y:70,w:432,h:48},{id:'mc_exp',x:40,y:126,w:432,h:48},{id:'mc_clr',x:40,y:182,w:432,h:48},{id:'mc_map',x:40,y:238,w:432,h:48},{id:'mc_pl',x:40,y:294,w:432,h:48},{id:'mc_head',x:40,y:350,w:432,h:48},{id:'back',x:40,y:408,w:432,h:44}];
+const MOCAP_BTNS=[{id:'mc_rec',x:40,y:84,w:432,h:56},{id:'mc_exp',x:40,y:148,w:432,h:56},{id:'mc_clr',x:40,y:212,w:432,h:56},{id:'mc_map',x:40,y:276,w:432,h:56},{id:'mc_pl',x:40,y:340,w:432,h:56},{id:'back',x:40,y:408,w:432,h:44}];
 const NAMES_BASE=[{id:'nm_name',x:40,y:66,w:432,h:46},{id:'nm_code',x:40,y:118,w:432,h:46},{id:'nm_pub',x:40,y:170,w:432,h:46},{id:'nm_start',x:40,y:222,w:432,h:46}],NAMES_BACK={id:'back',x:40,y:488,w:432,h:44};
-const NAMES_IN=NAMES_BASE.concat([{id:'nm_email',x:40,y:342,w:432,h:40},{id:'nm_pass',x:40,y:388,w:432,h:40},{id:'nm_in',x:40,y:434,w:212,h:40},{id:'nm_up',x:260,y:434,w:212,h:40},{id:'nm_dc',x:40,y:480,w:212,h:40},{id:'nm_gg',x:260,y:480,w:212,h:40},{...NAMES_BACK,y:528}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
+const NAMES_IN=NAMES_BASE.concat([{id:'nm_dc',x:40,y:350,w:212,h:48},{id:'nm_gg',x:260,y:350,w:212,h:48},{...NAMES_BACK,y:420}]),NAMES_OUT=NAMES_BASE.concat([{id:'nm_out',x:40,y:342,w:432,h:40},NAMES_BACK]);
 const namesBtns=()=>myUid?NAMES_OUT:NAMES_IN;
 const _shirtBtnCache=new WeakMap();
 const SHIRT_BTN={id:'shirt',x:33,y:84+Math.ceil(hatDefs.length/7)*66+2,w:218,h:36},MIC_BTN={id:'cmic',x:259,y:SHIRT_BTN.y,w:218,h:36}; // Shirt toggle: a normal wardrobe item, right under the hat thumbnails
 function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){r=[SHIRT_BTN,MIC_BTN].concat(a);_shirtBtnCache.set(a,r)}return r}
-let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn((OPEN_COSMETICS||hasRole('owner',myRoles,myRole))?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='names'?namesBtns():mainBtns();
+let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='names'?namesBtns():mainBtns();
 let menuHover=-1,menuDrawKey='',menuOpen=false,mPrevReq=false,mArm=false;const mPrevTrig=[false,false];
 function rr(x,y,w,h,r){menuCx.beginPath();menuCx.moveTo(x+r,y);menuCx.arcTo(x+w,y,x+w,y+h,r);menuCx.arcTo(x+w,y+h,x,y+h,r);menuCx.arcTo(x,y+h,x,y,r);menuCx.arcTo(x,y,x+w,y,r);menuCx.closePath()}
 // little pictures of each hat for the cosmetics page (drawn once per hat+color by a tiny separate renderer)
@@ -3014,7 +3088,7 @@ function hatThumb(hi,ci){
   return c;
 }
 function drawMenu(){
-  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+mocap.head+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel();
+  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel();
   if(key===menuDrawKey)return;menuDrawKey=key;
   const x=menuCx;x.clearRect(0,0,MW,MH);
   x.fillStyle='rgba(0,0,0,.88)';rr(0,0,MW,MH,28);x.fill();
@@ -3076,7 +3150,7 @@ function drawMenu(){
       x.fillStyle='#fff';x.font='19px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(txt,b.x+b.w/2,b.y+b.h/2+6,b.w-16);
     });
     x.fillStyle='#ffd54a';x.font='18px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(lobbyLabel(),MW/2,296,MW-40);
-    x.fillStyle='#ccc';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(sessAway?'Account opened on another device':myUid?('Signed in: '+(acctLabel||'account')):(vrAcct.msg||'Sign up for a chance at exclusive cosmetics'),MW/2,325,MW-30);
+    x.fillStyle='#ccc';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(sessAway?'Account opened on another device':myUid?('Signed in: '+(acctLabel||'account')):(vrAcct.msg||'Sign in with Discord or Google'),MW/2,325,MW-30);
     menuTex.needsUpdate=true;return;
   }
   if(menuPage==='mocap'){
@@ -3088,7 +3162,6 @@ function drawMenu(){
       else if(b.id==='mc_clr'){col='#0f9d8a';txt='Clear take';dim=!n&&!mocap.rec}
       else if(b.id==='mc_map'){col=mocap.map?'#3ecf6a':'#666';fg=mocap.map?'#000':'#fff';txt='Include map: '+(mocap.map?'ON':'OFF')}
       else if(b.id==='mc_pl'){col=mocap.players?'#3ecf6a':'#666';fg=mocap.players?'#000':'#fff';txt='Include other players: '+(mocap.players?'ON':'OFF')}
-      if(b.id==='mc_head'){col=mocap.head?'#3ecf6a':'#666';fg=mocap.head?'#000':'#fff';txt='Head camera: '+(mocap.head?'ON':'OFF')}
       x.globalAlpha=dim?0.4:1;x.fillStyle=col;rr(b.x,b.y,b.w,b.h,12);x.fill();
       if(i===menuHover){x.strokeStyle='#fff';x.lineWidth=4;rr(b.x,b.y,b.w,b.h,12);x.stroke()}
       x.fillStyle=fg;x.font='21px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(txt,b.x+b.w/2,b.y+b.h/2+7,b.w-16);x.globalAlpha=1;
@@ -3166,7 +3239,6 @@ function menuClick(id){
   else if(id==='mc_clr')mocapClear();
   else if(id==='mc_map'){mocap.map=!mocap.map;try{localStorage.setItem('monkeMocapMap',mocap.map?'1':'0')}catch(e){}}
   else if(id==='mc_pl'){mocap.players=!mocap.players;try{localStorage.setItem('monkeMocapPlayers',mocap.players?'1':'0')}catch(e){}}
-  else if(id==='mc_head'){mocap.head=!mocap.head;try{localStorage.setItem('monkeMocapHead',mocap.head?'1':'0')}catch(e){}}
   else if(id==='back'){menuPage='main';menuHover=-1;menuDrawKey=''}
   else if(id.startsWith('hat:')){cos.hat=+id.slice(4);wearHat()}
   else if(id.startsWith('col:')){cos.col=+id.slice(4);wearHat()}
@@ -3417,7 +3489,7 @@ function lbDraw(out){ // out = a spare canvas for the mocap export: same board, 
     x.textAlign='left';x.fillStyle='#fff';x.font='22px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(r.name,24,y+27,200);
     if(r.fur<0){const gr=x.createLinearGradient(236,0,278,0);['red','yellow','lime','cyan','blue','magenta'].forEach((c,j)=>gr.addColorStop(j/5,c));x.fillStyle=gr}else x.fillStyle=lbFur(r.fur);
     x.fillRect(236,y+5,40,30);
-    if(r.talk&&!out)lbSpeaker(x,303,y+20); // little speaker icon while this player is talking
+    if(r.talk)lbSpeaker(x,303,y+20); // little speaker icon while this player is talking
     if(r.it){x.fillStyle='#ff6b5e';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('IT',334,y+27)}
     if(!r.me&&!out){ // no mute button on your own row
       const m=mutedIds.has(r.id),b={id:r.id,x:366,y:y+3,w:116,h:34};LB.btns.push(b);
@@ -3699,7 +3771,7 @@ gb.className='pmb';gb.style.background='#2a9df4';gb.style.color='#fff';main.appe
 btn(main,resume,()=>['Resume','#444']);
 const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat. Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
 back(cp);cp.appendChild(cosEl);
-{const sb2=btn(cp,()=>setStickShow(stickOn===1?0:1),()=>onoff(stickOn===1,'Show stick'));const sb3=btn(cp,()=>setStickShow(stickOn===2?0:2),()=>onoff(stickOn===2,'Manager stick'));const sb4=btn(cp,()=>setBadgeShow(badgeOn===1?0:1),()=>onoff(badgeOn===1,'Owner badge'));const sb5=btn(cp,()=>setBadgeShow(badgeOn===2?0:2),()=>onoff(badgeOn===2,'CC badge'));upds.push(()=>{sb2.style.display=(OPEN_COSMETICS||hasRole('mod',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none';sb3.style.display=(OPEN_COSMETICS||hasRole('owner',myRoles,myRole)||hasRole('manager',myRoles,myRole))?'':'none';sb4.style.display=(OPEN_COSMETICS||hasRole('owner',myRoles,myRole))?'':'none';sb5.style.display=(OPEN_COSMETICS||hasRole('cc',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none'})} // 'Show stick' for mods + owners, 'Owner stick' and 'Owner badge' for owners only, 'CC badge' for content creators and owners (owners own every exclusive cosmetic)
+{const sb2=btn(cp,()=>setStickShow(stickOn===1?0:1),()=>onoff(stickOn===1,'Show stick'));const sb3=btn(cp,()=>setStickShow(stickOn===2?0:2),()=>onoff(stickOn===2,'Manager stick'));const sb4=btn(cp,()=>setBadgeShow(badgeOn===1?0:1),()=>onoff(badgeOn===1,'Owner badge'));const sb5=btn(cp,()=>setBadgeShow(badgeOn===2?0:2),()=>onoff(badgeOn===2,'CC badge'));upds.push(()=>{sb2.style.display=(hasRole('mod',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none';sb3.style.display=(hasRole('owner',myRoles,myRole)||hasRole('manager',myRoles,myRole))?'':'none';sb4.style.display=hasRole('owner',myRoles,myRole)?'':'none';sb5.style.display=(hasRole('cc',myRoles,myRole)||hasRole('owner',myRoles,myRole))?'':'none'})} // 'Show stick' for mods + owners, 'Owner stick' and 'Owner badge' for owners only, 'CC badge' for content creators and owners (owners own every exclusive cosmetic)
 back(np);np.appendChild(mpEl);
 {const sc=document.createElement('button');sc.className='pmb';sc.onclick=()=>{startCodePress();refresh()};upds.push(()=>{sc.textContent=startCodeLabel();sc.style.background=getStartCode()?'#b45309':'#444';sc.style.color='#fff'});
   const cs=np.querySelector('#codestat');if(cs)cs.after(sc);else np.appendChild(sc)} // start code button sits under the private code
@@ -3710,7 +3782,6 @@ btn(mp,()=>mocapExport(),()=>{const n=mocap.times.length;return ['Export GLB'+(n
 btn(mp,()=>mocapClear(),()=>{const n=mocap.times.length;return ['Clear take','#0f9d8a','#fff',!n&&!mocap.rec]});
 btn(mp,()=>{mocap.map=!mocap.map;try{localStorage.setItem('monkeMocapMap',mocap.map?'1':'0')}catch(e){}},()=>onoff(mocap.map,'Include map'));
 btn(mp,()=>{mocap.players=!mocap.players;try{localStorage.setItem('monkeMocapPlayers',mocap.players?'1':'0')}catch(e){}},()=>onoff(mocap.players,'Include other players'));
-btn(mp,()=>{mocap.head=!mocap.head;try{localStorage.setItem('monkeMocapHead',mocap.head?'1':'0')}catch(e){}},()=>onoff(mocap.head,'Head camera'));
 const mm=document.createElement('div');mm.className='pmmsg';mp.appendChild(mm);upds.push(()=>{mm.textContent=mocap.msg||''});
 // ---- Chat page: message history + a text box, inside the menu (same data as the in-game chat) ----
 back(chp);
@@ -3949,6 +4020,8 @@ renderer.setAnimationLoop(()=>{
   if(P.tag)P.tag.visible=P.third;
   updateTagVis();
   mirrorDistTick();
+  try{snowTick(t)}catch(e){reportErr('snow',e)}
+  try{snowballTick(dt)}catch(e){reportErr('snowball',e)}
   setSelfHead(!P.third);renderer.render(scene,cam);setSelfHead(false);
 });
 </script></body></html>
