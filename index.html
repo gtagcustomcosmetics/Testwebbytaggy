@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="build" content="20261216-225500"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<html lang="en"><head><meta charset="utf-8"><meta name="build" content="20261216-231500"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#000000">
 <title>Web Tag</title>
@@ -3874,7 +3874,7 @@ addEventListener('mousedown',e=>{ // desktop click while aiming at a Mute button
 let camTick=()=>{},camBring=()=>{},stopCapture=async()=>{};
 {
 const HX=.345,CS=VS; // HX = handle distance from the centre (D-loops of the camera model)
-const cst={mode:0,orientation:0,firstPerson:false,fov:70,rec:false,timer:0}; // timer = photo countdown seconds (0 = off)
+const cst={mode:0,orientation:0,firstPerson:false,third:false,fov:70,rec:false,timer:0}; // timer = photo countdown seconds (0 = off)
 const cd={t:0,last:0}; // running photo countdown
 const cdEl=document.createElement('div');cdEl.style.cssText="position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:45;display:none;pointer-events:none;font:bold 140px Pixelify,'Press Start 2P',WebTag,sans-serif;color:#fff;text-shadow:0 0 12px #000,0 0 4px #000,6px 6px 0 #000";document.body.appendChild(cdEl);
 const A=V(),B=V(),X=V(),Y=V(),Z=V(),U1=V(),U2=V(),TS=V(),Q=new THREE.Quaternion(),MM=new THREE.Matrix4();
@@ -3899,7 +3899,7 @@ const cm=new THREE.Group();cm.scale.setScalar(CS);cm.visible=false;cm.userData.m
 // ---- camera model: embedded GLB (nodes: Body, Handle_L/R, Screen, InfoBar, Button_PHOTO/REC/MODE/FLIP/FOV-/FOV+) ----
 const LENS_Y=.002,LENS_Z=-.12,SELFIE_Z=.04; // where the in-game camera sits relative to the model (lens is on the back, screen on the front)
 const BTN_TRAVEL=.0055;                     // how far a button sinks when pressed (model units)
-const BTN_DEFS=[['photo','PHOTO','#ffffff'],['timer','TIMER','#ffd25a'],['rec','REC','#ff4646'],['mode','MODE','#78c8ff'],['first','1ST','#ffd25a'],['flip','FLIP','#ffd25a'],['fovm','FOV-','#96ffaa'],['fovp','FOV+','#96ffaa']];
+const BTN_DEFS=[['photo','PHOTO','#ffffff'],['timer','TIMER','#ffd25a'],['rec','REC','#ff4646'],['mode','MODE','#78c8ff'],['first','VIEW','#ffd25a'],['flip','FLIP','#ffd25a'],['fovm','FOV-','#96ffaa'],['fovp','FOV+','#96ffaa']];
 let ready=false,flashM=null,info=null,hitObjs=[];
 const buttons=[];
 try{
@@ -3941,7 +3941,7 @@ try{
       x.fillStyle=bg;x.fillRect(0,0,W,H);x.strokeStyle=ac;x.lineWidth=6;x.beginPath();
       if(x.roundRect)x.roundRect(5,5,W-10,H-10,22);else x.rect(5,5,W-10,H-10);x.stroke();
       x.fillStyle=fg;x.font='bold '+(txt.length>4?42:50)+'px sans-serif';x.textAlign='center';x.textBaseline='middle';
-      if(d[0]==='mode'){x.fillText(txt,W/2,H/2+22);x.font='bold 30px sans-serif';x.fillText('ORIENTATION',W/2,42,W-24)} // small title, current shape underneath
+      if(d[0]==='mode'){x.font='bold 32px sans-serif';x.fillText('ORIENTATION',W/2,H/2+3,W-22)} // long word, so smaller text
       else x.fillText(txt,W/2,H/2+3);
       t.needsUpdate=true;
     };
@@ -3953,9 +3953,9 @@ try{
 }catch(e){console.error('Camera model failed to load:',e)}
 let infoKey='';
 function ui(){
-  buttons.forEach(b=>{const u=b.userData,on=u.t>0||(u.id==='rec'&&cst.rec)||(u.id==='flip'&&cst.mode===2)||(u.id==='first'&&cst.firstPerson)||(u.id==='timer'&&cst.timer>0),txt=u.id==='rec'&&cst.rec?'STOP':u.id==='timer'&&cst.timer>0?cst.timer+'s':u.id==='mode'?(cst.orientation===0?'WIDE':'TALL'):u.txt,k=txt+on;
+  buttons.forEach(b=>{const u=b.userData,on=u.t>0||(u.id==='rec'&&cst.rec)||(u.id==='flip'&&cst.mode===2)||(u.id==='first'&&(cst.firstPerson||cst.third))||(u.id==='timer'&&cst.timer>0),txt=u.id==='rec'&&cst.rec?'STOP':u.id==='timer'&&cst.timer>0?cst.timer+'s':u.txt,k=txt+on;
     if(k!==u.k){u.k=k;b.draw(txt,on?(u.id==='rec'?'#d11a2a':'#2a9df4'):'#202632','#fff',u.ac)}});
-  const t=(cst.orientation===0?'HORIZONTAL':'VERTICAL')+'  '+(cst.firstPerson?'1ST':'CAM')+'  FOV '+Math.round(cst.fov)+'°'+(cst.timer>0?'  TIMER '+cst.timer+'s':'')+(cst.rec?'   ● REC':'');
+  const t=(cst.orientation===0?'HORIZONTAL':'VERTICAL')+'  '+(cst.firstPerson?'1ST':cst.third?'3RD':'CAM')+'  FOV '+Math.round(cst.fov)+'°'+(cst.timer>0?'  TIMER '+cst.timer+'s':'')+(cst.rec?'   ● REC':'');
   if(t!==infoKey){infoKey=t;info.draw(t,'#10131a','#9ee7ff')}
 }
 
@@ -4097,6 +4097,10 @@ function renderCamInner(){
     c2.position.add(_fpO.copy(EYE_OFF).applyQuaternion(P.g.group.quaternion).multiplyScalar(SIZE));
     c2.quaternion.setFromEuler(renderer.xr.isPresenting?_fpE.set(netHeadPitch,vrYaw,netHeadRoll,'YXZ'):_fpE.set(P.pitch,P.yaw,0,'YXZ'));
     hideHead=true; // the camera sits inside the head, so hide the head + hat while this view is drawn
+  }
+  else if(cst.third){ // behind and above your avatar, same framing as the game's third-person view
+    const yaw=renderer.xr.isPresenting?vrYaw:P.yaw;
+    c2.position.copy(P.pos).add(_fpO.set(Math.sin(yaw)*3.2*SIZE,1.4*SIZE,Math.cos(yaw)*3.2*SIZE));c2.lookAt(P.pos);
   }
   else{c2.position.copy(cm.localToWorld(A.set(0,LENS_Y,cst.mode===2?SELFIE_Z:LENS_Z)));c2.quaternion.copy(cm.quaternion);if(cst.mode===2)c2.quaternion.multiply(qFlip)}
   c2.fov=cst.fov;c2.aspect=cst.orientation===0?16/9:9/16;c2.updateProjectionMatrix();
@@ -4389,7 +4393,7 @@ function press(id){
   else if(id==='timer'){const T=[0,3,5,10];cdCancel();cst.timer=T[(T.indexOf(cst.timer)+1)%T.length]}
   else if(id==='rec')toggleRec();
   else if(id==='mode'){if(cst.rec)return;cst.orientation=1-cst.orientation;setCameraOrientation()}
-  else if(id==='first')cst.firstPerson=!cst.firstPerson;
+  else if(id==='first'){const f=cst.firstPerson,t=cst.third;cst.firstPerson=!f&&!t;cst.third=f} // CAM -> 1ST -> 3RD -> CAM
   else if(id==='flip')cst.mode=cst.mode===2?0:2;
 }
 
