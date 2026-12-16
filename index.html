@@ -2728,32 +2728,18 @@ addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||e.target.isContent
 addEventListener('keyup',e=>key[e.code]=false);
 addEventListener('blur',()=>{for(const k in key)key[k]=false;btn[0]=btn[2]=false}); // no stuck keys after alt-tab
 addEventListener('contextmenu',e=>e.preventDefault());
-addEventListener('mousedown',e=>{btn[e.button]=true;if(!locked)renderer.domElement.requestPointerLock()});
+addEventListener('mousedown',e=>{if(!locked)renderer.domElement.requestPointerLock()}); // arms are Q / E only (mouse buttons do nothing in game)
 addEventListener('mouseup',e=>btn[e.button]=false);
 $('help').addEventListener('click',()=>renderer.domElement.requestPointerLock());
 let hasPlayed=false;document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===renderer.domElement;if(locked){hasPlayed=true;document.body.classList.add('played');document.body.classList.remove('menu');try{gal.style.display='none'}catch(e){}}else if(hasPlayed)document.body.classList.add('menu');$('help').style.display=locked?'none':'flex'});
 $('msg').innerHTML='<b>WEB TAG</b><br><b>WASD</b> move &middot; <b>Arrow keys</b> rotate camera &middot; <b>Space</b> jump &middot; <b>Q / E</b> hold + mouse = left / right arm<br>Space by a wall = wall jump &middot; Q / E + push on ground/walls = arm move &middot; flick into a wall = bounce<br><b>P / V</b> third-person view<br><b>VR:</b> open this page in your headset browser and tap <b>ENTER VR</b>.<br>The lobby host can switch Casual / Tag in the lobby box.<br>';document.body.classList.remove('loading');
-// PC camera smoothing: the mouse / arrow keys move a TARGET look direction and the real camera eases toward it,
-// so turning has a little bit of delay. Off for touch + VR. Menu > Camera smoothing turns it off.
-const LAG={on:(()=>{try{return localStorage.getItem('monkeCamLag')!=='0'}catch(e){return true}})(),tau:0.08,ty:0,tp:0,ly:0,lp:0,init:false};
-const lagActive=()=>LAG.on&&!document.body.classList.contains('touch')&&!renderer.xr.isPresenting;
-const lagSet=v=>{LAG.on=!!v;LAG.init=false;try{localStorage.setItem('monkeCamLag',LAG.on?'1':'0')}catch(e){}};
-function lagSync(){if(!LAG.init||P.yaw!==LAG.ly||P.pitch!==LAG.lp){LAG.ty=P.yaw;LAG.tp=P.pitch;LAG.init=true}} // something else moved the camera (respawn, view toggle): follow it
-function lagStep(dt){
-  if(!lagActive())return;
-  lagSync();
-  const a=1-Math.exp(-dt/LAG.tau);
-  P.yaw+=(LAG.ty-P.yaw)*a;P.pitch+=(LAG.tp-P.pitch)*a;
-  if(Math.abs(LAG.ty-P.yaw)<1e-4)P.yaw=LAG.ty;
-  if(Math.abs(LAG.tp-P.pitch)<1e-4)P.pitch=LAG.tp;
-  LAG.ly=P.yaw;LAG.lp=P.pitch;
-}
+// Held-camera delay: when you carry the camera (hold G) it eases toward where you aim instead of snapping. Menu > Held camera delay.
+const LAG={on:(()=>{try{return localStorage.getItem('monkeCamLag')!=='0'}catch(e){return true}})(),tau:0.11};
+const lagSet=v=>{LAG.on=!!v;try{localStorage.setItem('monkeCamLag',LAG.on?'1':'0')}catch(e){}};
 addEventListener('mousemove',e=>{
   if(!locked)return;
   const act=[btn[0]||key.KeyQ,btn[2]||key.KeyE];
-  if(!act[0]&&!act[1]){
-    if(lagActive()){lagSync();LAG.ty-=e.movementX*LOOK;LAG.tp=P.third?0:Math.max(-1.4,Math.min(1.4,LAG.tp-e.movementY*LOOK));return}
-    P.yaw-=e.movementX*LOOK;if(P.third)P.pitch=0;else P.pitch=Math.max(-1.4,Math.min(1.4,P.pitch-e.movementY*LOOK));return}
+  if(!act[0]&&!act[1]){P.yaw-=e.movementX*LOOK;if(P.third)P.pitch=0;else P.pitch=Math.max(-1.4,Math.min(1.4,P.pitch-e.movementY*LOOK));return}
   const sens=SENS*(pepMove?PEPPC.ARM:1); // Pepper: faster arms from the mouse so flicks hit harder
   for(let k=0;k<2;k++)if(act[k]){
     P.a[k]=Math.max(-1.4,Math.min(1.6,P.a[k]-e.movementY*sens));
@@ -2898,9 +2884,7 @@ function stepPlayer(dt){
   }
   const kx=(key.ArrowRight?1:0)-(key.ArrowLeft?1:0),ky=(key.ArrowDown?1:0)-(key.ArrowUp?1:0);
   // Arrow keys rotate the PC camera; they do not teleport or reset the player.
-  if(lagActive()){lagSync();LAG.ty-=kx*2*dt;LAG.tp=P.third?0:Math.max(-1.4,Math.min(1.4,LAG.tp-ky*2*dt))}
-  else{P.yaw-=kx*2*dt;P.pitch=P.third?0:Math.max(-1.4,Math.min(1.4,P.pitch-ky*2*dt))}
-  lagStep(dt);
+  P.yaw-=kx*2*dt;P.pitch=P.third?0:Math.max(-1.4,Math.min(1.4,P.pitch-ky*2*dt))
   for(let k=0;k<2;k++)if(act[k]){
     P.a[k]=Math.max(-1.4,Math.min(1.6,P.a[k]+ky*5*dt));
     P.b[k]=Math.max(-0.3,Math.min(1.5,P.b[k]+kx*5*dt*(k?1:-1)));
@@ -4019,7 +4003,7 @@ function placeCam(){
 // PC: C (or Menu > Bring camera to me) takes the camera out. A line from your head points where you look:
 // click a button to press it (hold on FOV), hold G to carry the camera, C again puts it away.
 let pcOut=false,pcHit=null,pcCarry=0,pcDown=false,pcG=false,wasXr=false;
-const pcO=V(),pcD=V(),pcE=new THREE.Euler(),pcRay=new THREE.Raycaster();pcRay.far=4;
+const pcTgt=new THREE.Object3D(),pcO=V(),pcD=V(),pcE=new THREE.Euler(),pcRay=new THREE.Raycaster();pcRay.far=4;
 const headLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(),V(0,0,-1)]),new THREE.LineBasicMaterial({color:0xffd54a,fog:false}));
 headLine.visible=false;headLine.frustumCulled=false;headLine.userData.noMocap=true;scene.add(headLine);
 function pcAim(){ // where your head is and where it points
@@ -4055,13 +4039,18 @@ function pcCamTick(dt){
   const hit=pcRay.intersectObjects(hitObjs,false)[0];
   if(!pcG)pcCarry=0;else if(!pcCarry&&hit)pcCarry=Math.max(.6,hit.distance);
   buttons.forEach(b=>b.userData.dn=false);
-  if(pcCarry){cm.position.copy(pcO).addScaledVector(pcD,pcCarry);cm.lookAt(pcO);cm.updateMatrixWorld(true)}
+  if(pcCarry){
+    if(LAG.on&&!document.body.classList.contains('touch')){ // PC only: ease toward the aim point so the camera trails a little behind your look
+      pcTgt.position.copy(pcO).addScaledVector(pcD,pcCarry);pcTgt.lookAt(pcO);pcTgt.updateMatrixWorld(true);
+      const a=1-Math.exp(-dt/LAG.tau);cm.position.lerp(pcTgt.position,a);cm.quaternion.slerp(pcTgt.quaternion,a);cm.updateMatrixWorld(true);
+    }else{cm.position.copy(pcO).addScaledVector(pcD,pcCarry);cm.lookAt(pcO);cm.updateMatrixWorld(true)}
+  }
   else if(hit&&hit.object.userData.id){
     const u=hit.object.userData;pcHit=u;u.t=.12;
     if(pcDown){u.dn=true;if(u.id==='fovm')cst.fov-=40*dt;if(u.id==='fovp')cst.fov+=40*dt}
   }
   // the line starts at your chin so you can see it in first person
-  const p=headLine.geometry.attributes.position,len=pcCarry||(hit?hit.distance:3);
+  const p=headLine.geometry.attributes.position,len=pcCarry?Math.max(.3,cm.position.distanceTo(pcO)):(hit?hit.distance:3);
   p.setXYZ(0,pcO.x,pcO.y-.12*SIZE,pcO.z);p.setXYZ(1,pcO.x+pcD.x*len,pcO.y+pcD.y*len,pcO.z+pcD.z*len);p.needsUpdate=true;
   headLine.visible=true;camFrame(dt,pcO);
 }
@@ -4160,7 +4149,7 @@ btn(main,()=>setMic(!micOn),()=>onoff(micOn,'Mic',micOn&&micOK===false?' (no mic
 btn(main,()=>setHear(!hearOn),()=>onoff(hearOn,'Hear others'));
 btn(main,()=>{setSfx(!sfxOn);if(sfxOn)sfxClick()},()=>onoff(sfxOn,'Sounds'));
 btn(main,()=>{if(!isHost())return;show('modes')},()=>['Game mode: '+modeName()+(isHost()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)'),isHost()&&!modeLeft()?'#b45309':'#444']);
-btn(main,()=>lagSet(!LAG.on),()=>onoff(LAG.on,'Camera smoothing'));
+btn(main,()=>lagSet(!LAG.on),()=>onoff(LAG.on,'Held camera delay'));
 btn(main,()=>{camBring();resume()},()=>['Bring camera to me','#8b5cf6']);
 btn(main,()=>show('cos'),()=>['Cosmetics  >','#db2777']);
 btn(main,()=>show('names'),()=>['Names and codes  >','#7c3aed']);
@@ -4179,7 +4168,7 @@ back(mdp);
 '<li><b>Mouse</b> look around &middot; <kbd>Arrow keys</kbd> also turn the camera</li>'+
 '<li><kbd>P</kbd> or <kbd>V</kbd> switch first / third person</li></ul>'+
 '<h3>ARMS</h3><ul>'+
-'<li>Hold <kbd>Q</kbd> (left arm) or <kbd>E</kbd> (right arm), or hold the left / right mouse button, then move the mouse to swing that arm</li>'+
+'<li>Hold <kbd>Q</kbd> (left arm) or <kbd>E</kbd> (right arm), then move the mouse to swing that arm</li>'+
 '<li>Push off the ground or a wall with a swinging arm to launch yourself</li>'+
 '<li>Flick an arm into a wall to bounce off it</li></ul>'+
 '<h3>TAGGING</h3><p>You tag someone by touching them with your body or your hands.</p><ul>'+
@@ -4192,7 +4181,7 @@ back(mdp);
 '<li><kbd>Enter</kbd> or <kbd>/</kbd> chat</li>'+
 '<li><kbd>C</kbd> bring your camera to you &middot; aim at it and hold <kbd>G</kbd> to carry it, and scroll the wheel to push it away / pull it closer</li>'+
 '<li>Camera <b>TIMER</b> button: click to cycle Off / 3s / 5s / 10s. With a timer on, PHOTO counts down (click PHOTO again to cancel)</li></ul>'+
-'<p style="color:#bbb;font-size:14px">Tip: if the camera feels floaty, turn off Camera smoothing in the main menu.</p>';
+'<p style="color:#bbb;font-size:14px">Tip: the camera you carry with G follows a little behind your aim. Turn that off with Held camera delay in the main menu.</p>';
 hwp.appendChild(hw);back(hwp)}
 {back(rpp);const who=document.createElement('div');who.className='pmmsg';rpp.appendChild(who);upds.push(()=>{who.textContent=modT?modT.name:''});
 REPORT_REASONS.forEach(t=>btn(rpp,()=>modAct('report',t),()=>[t,'#b45309']));
