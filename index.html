@@ -1423,7 +1423,7 @@ applyHeadphoneOffset();
 
 // ---------- multiplayer: ONE public lobby, WebRTC peer-to-peer via PeerJS ----------
 let myTok=null; // your Supabase login token: sent to the lobby server, which refuses anyone without a valid one
-const MAX_PLAYERS=10,PEEROPTS={host:'peerserver-fr27.onrender.com',port:443,path:'/peerjs',secure:true},BASE_ID='web_tag-server1'; // UNIQUE per repo: every copy of the game that uses the same BASE_ID shares the same servers
+const MAX_PLAYERS=10,PEEROPTS={host:'peerserver-fr27.onrender.com',port:443,path:'/peerjs',secure:true},BASE_ID='web_tag-server1-r'; // UNIQUE per repo: every copy of the game that uses the same BASE_ID shares the same servers
 const peerOpts=()=>({...PEEROPTS,token:myTok||'none'}); // the token goes only to our own broker (over TLS), never to other players
 let pubSlot=1,pubCode=''; // public lobbies: slot 1 is the original lobby, a full lobby sends you to the next slot; every public lobby has its own random 4-character code
 const PUB_SLOTS=30,genCode=()=>{const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let c='';for(let i=0;i<4;i++)c+=a[Math.floor(Math.random()*a.length)];return c};
@@ -1662,8 +1662,8 @@ function afkTick(){
     afk.kicked=true;
     try{setMenu(false)}catch(e){}
     try{clearTimeout(joinTimer);resetNet()}catch(e){}
-    setStat('Kicked for being AFK for 10 minutes. Move to rejoin.');
-    try{chatLog('','You were kicked for being AFK (10 min). Move to rejoin.',true)}catch(e){}
+    setStat('Kicked for being AFK for 5 minutes. Move to rejoin.');
+    try{chatLog('','You were kicked for being AFK (5 min). Move to rejoin.',true)}catch(e){}
   }
 }
 function voidTick(){ // fell out of the map (below the lowest point of it) = respawn
@@ -1823,6 +1823,7 @@ function onData(id0,d){
     if(!r.tp){r.pos.set(d.p[0],d.p[1],d.p[2]);r.ry=ry;r.h[0].set(d.h[0],d.h[1],d.h[2]);r.h[1].set(d.h[3],d.h[4],d.h[5])}
     const sc=finiteN(d.s,1);
     r.tp={p:d.p.slice(0,3),h:d.h.slice(0,6),r:ry,s:(sc>0.1&&sc<10)?sc:1,hp:finiteN(d.hp,0),hr:Math.max(-0.8,Math.min(0.8,finiteN(d.hr,0)))}}
+  else if(d.t==='mesh'){if(net&&!net.host&&fromHost&&Array.isArray(d.ids))meshRepair(d.ids)}
   else if(d.t==='peers'&&net){
     if(!fromHost||!Array.isArray(d.ids))return;
     if(Number.isFinite(d.seq)&&net.seq===9999){net.seq=d.seq;netSend({t:'q',seq:d.seq})}
@@ -1844,7 +1845,21 @@ function wire(c){
   });
   c.on('error',()=>{});
 }
-function connectTo(id){if(!net||id===net.peer.id||net.conns.has(id))return;wire(net.peer.connect(id,{reliable:true}))}
+function connectTo(id){if(!net||id===net.peer.id||(net.conns.has(id)&&!net.conns.get(id).dead))return;wire(net.peer.connect(id,{reliable:true}))}
+// two players who joined at the same moment (or whose link failed) can see the host but not each other. Retry any missing pair.
+// Waits 6s so a normal join can finish, and only the lower id dials so both sides don't dial at once and cancel out.
+const meshMissing=new Map();
+function meshRepair(ids){
+  const now=performance.now();
+  ids.filter(x=>typeof x==='string').slice(0,MAX_PLAYERS).forEach(x=>{
+    if(x===net.peer.id||isHostKey(x))return;
+    const c=net.conns.get(x);if(c&&c.open){meshMissing.delete(x);return}
+    if(!meshMissing.has(x)){meshMissing.set(x,now);return}
+    if(now-meshMissing.get(x)<6000||!(net.peer.id<x))return;
+    meshMissing.set(x,now);
+    if(c){net.conns.delete(x);try{c.close()}catch(e){}}
+    connectTo(x)});
+}
 // if the lobby host leaves, the player who joined next (lowest join number) takes over the lobby so new people can still join
 function claimHost(){
   const hid=HOST_ID,hk=key_(HOST_ID),rank=[...remotes].filter(([k,r])=>k!==hk&&(r.seq===undefined?9999:r.seq)<net.seq).length;
@@ -1857,7 +1872,7 @@ function claimHost(){
     hp.on('error',e=>{if(e.type==='unavailable-id'){hp.destroy();setTimeout(()=>{if(HOST_ID===hid&&net&&!net.host&&!net.hostKnown)connectTo(hid)},1500)}});
   },rank===0?300:1500+rank*1500);
 }
-const AFK_MS=10*60*1000; // 10 minutes without moving your head/hands (VR) or touching the controls (PC) = kicked from multiplayer
+const AFK_MS=5*60*1000; // 5 minutes without moving your head/hands (VR) or touching the controls (PC) = kicked from multiplayer
 const afk={t:performance.now(),kicked:false,ref:[null,null,null],pyaw:0,ppit:0,ppos:null};
 let joinTimer=0;
 const retryJoin=ms=>{clearTimeout(joinTimer);joinTimer=setTimeout(joinLobby,ms)};
@@ -1870,12 +1885,77 @@ function resetNet(){
     try{n.peer.destroy()}catch(e){}try{if(n.hostPeer)n.hostPeer.destroy()}catch(e){}}
   [...remotes.keys()].forEach(dropRemote);
 }
+// ---------- report / kick / ban. The server checks your role itself, these buttons are only the front end ----------
+const REPORT_REASONS=['hate speech','cheating','griefing','impersonation'],REPORT_MAX=120;
+const canMod=()=>isOwner()||(!amBanned()&&hasRole('mod',myRoles,myRole));
+let modT=null,modMsg='',modArm='',kickedUntil=0; // modT = player the report page is about
+const modSay=t=>{modMsg=t;try{chatLog('',t,true)}catch(e){}menuDrawKey='';if(menuOpen)drawMenu()};
+function modPick(id){const r=remotes.get(id);if(!r)return false;modT={peer:r.peer||id,name:r.name||'Monke'};modMsg='';modArm='';return true}
+function modAct(act,reason,text){
+  if(!modT||!net||!net.peer.modSend){modSay('Not connected');return}
+  if((act==='kick'||act==='ban')&&modArm!==act){modArm=act;menuDrawKey='';return} // press twice
+  modArm='';modMsg='Sending...';menuDrawKey='';
+  net.peer.modSend({s:'mod',act,target:modT.peer,targetName:modT.name,name:myName(),reason,text,lobby:roomCode?'private':pubCode});
+}
+function modKicked(msg,ms){
+  kickedUntil=ms?performance.now()+ms:Infinity;clearTimeout(joinTimer);resetNet();setMenu(false);setStat(msg);try{chatLog('',msg,true)}catch(e){}
+  if(ms)setTimeout(joinLobby,ms+1000);
+}
+function modButtons(){ // VR / 3D menu layout for the report page
+  const b=REPORT_REASONS.map((t,i)=>({id:'rp:'+i,x:40,y:92+i*48,w:432,h:42}));
+  if(canMod())b.push({id:'rp_more',x:40,y:292,w:432,h:42},{id:'rp_kick',x:40,y:340,w:isOwner()?212:432,h:42});
+  if(isOwner())b.push({id:'rp_ban',x:260,y:340,w:212,h:42});
+  b.push({id:'back',x:40,y:440,w:432,h:42});return b;
+}
+
+// ---------- game data goes through our server, not player-to-player ----------
+// PeerJS is still used for lobby ids and voice. This replaces peer.connect() and its connections with ones that travel over
+// a WebSocket to the server, so if you can reach the server you can reach everyone in the lobby.
+const RELAY_URL='wss://'+PEEROPTS.host+'/relay';
+function relayAttach(p){
+  const conns=new Map();let ws=null,ready=false,dead=false,tries=0,retryT=0,out=[],outbox=new Map();
+  const raw=o=>{const t=JSON.stringify(o);if(ready&&ws.readyState===1)ws.send(t);else if(o.s!=='d'&&out.length<50)out.push(t)}; // old game data is useless, so only joins / leaves wait
+  const flush=()=>{outbox.forEach((to,d)=>raw({s:'d',to,d}));outbox=new Map()};
+  function make(id){
+    const h={},c={peer:id,open:false,
+      on(ev,f){(h[ev]=h[ev]||[]).push(f);return c},
+      emit(ev,v){(h[ev]||[]).forEach(f=>{try{f(v)}catch(e){reportErr('network',e)}})},
+      send(d){if(!c.open)return;if(!outbox.size)queueMicrotask(flush);const to=outbox.get(d);if(to)to.push(id);else outbox.set(d,[id])}, // same message to many players = one upload
+      close(){if(conns.get(id)!==c)return;flush();conns.delete(id);c.open=false;raw({s:'close',to:id});c.emit('close')}};
+    conns.set(id,c);return c;
+  }
+  const dropAll=()=>{const a=[...conns.values()];conns.clear();outbox=new Map();out=[];a.forEach(c=>{c.open=false;c.emit('close')})};
+  function start(){
+    if(dead||p.destroyed)return;
+    const sock=ws=new WebSocket(RELAY_URL);
+    sock.onopen=()=>sock.send(JSON.stringify({s:'auth',id:p.id,token:myTok||'none'}));
+    sock.onmessage=e=>{
+      if(sock!==ws)return;let m;try{m=JSON.parse(e.data)}catch(x){return}
+      if(m.s==='ready'){ready=true;tries=0;out.forEach(t=>sock.send(t));out=[];return}
+      if(m.s==='modres'){modSay(String(m.msg));return}
+      if(m.s==='kicked'){modKicked(String(m.msg),+m.ms||0);return}
+      if(m.s==='d'){const c=conns.get(m.from);if(c&&c.open)c.emit('data',m.d)}
+      else if(m.s==='conn'){let c=conns.get(m.from);const fresh=!c;if(fresh){c=make(m.from);p.emit('connection',c)}
+        if(!c.open){c.open=true;c.emit('open')}}
+      else if(m.s==='opened'){const c=conns.get(m.from);if(c&&!c.open){c.open=true;c.emit('open')}}
+      else if(m.s==='nopeer'){const c=conns.get(m.id);if(c&&!c.open){conns.delete(m.id);c.dead=true;p.emit('error',{type:'peer-unavailable',message:'Could not connect to peer '+m.id})}}
+      else if(m.s==='close'){const c=conns.get(m.from);if(c){conns.delete(m.from);c.open=false;c.emit('close')}}
+    };
+    sock.onclose=()=>{if(sock!==ws||dead)return;const was=ready;ready=false;if(was)dropAll();retryT=setTimeout(start,Math.min(15000,500*2**Math.min(tries++,5)))};
+  }
+  const stop=()=>{if(dead)return;dead=true;clearTimeout(retryT);conns.clear();try{ws&&ws.close()}catch(e){}};
+  p.modSend=raw;
+  p.connect=id=>{let c=conns.get(id);if(c)return c;c=make(id);raw({s:'open',to:id});return c};
+  const destroy=p.destroy.bind(p);p.destroy=()=>{stop();destroy()};
+  p.on('open',()=>{if(!ws)start()});p.on('close',stop);
+}
 // the free PeerJS broker drops idle/backgrounded tabs. When that happens the lobby name is released and new players
 // would start a second, separate lobby, so always try to reconnect to the broker.
-function keepBroker(p){p.on('open',()=>{p._rc=0});p.on('disconnected',()=>{p._rc=(p._rc||0)+1;setTimeout(()=>{if(!p.destroyed&&p.disconnected){try{if(myTok&&p.options)p.options.token=myTok;p.reconnect()}catch(e){}}},Math.min(30000,1000*2**Math.min(p._rc,5)))})} // retries back off (1s, 2s, 4s... up to 30s) so a refused login doesn't hammer the server
+function keepBroker(p){relayAttach(p);p.on('open',()=>{p._rc=0});p.on('disconnected',()=>{p._rc=(p._rc||0)+1;setTimeout(()=>{if(!p.destroyed&&p.disconnected){try{if(myTok&&p.options)p.options.token=myTok;p.reconnect()}catch(e){}}},Math.min(30000,1000*2**Math.min(p._rc,5)))})} // retries back off (1s, 2s, 4s... up to 30s) so a refused login doesn't hammer the server
 function joinLobby(){
   if(!myUid||!myTok){setStat('Sign in to play');return} // accounts required
   if(sessAway){setStat('Account opened on another device');return} // only one device per account can be in a lobby
+  if(performance.now()<kickedUntil)return; // kicked or banned by a moderator
   if(afk.kicked)return; // kicked for being AFK: stay offline until you move again
   if(amBanned()){setStat('This account is banned from multiplayer');return}
   if(!window.Peer){setStat('Multiplayer library failed to load');return}
@@ -1886,6 +1966,7 @@ function joinLobby(){
   p.on('open',()=>{if(stale()){try{p.destroy()}catch(x){}return}if(net&&net.peer===p)return;net={peer:p,conns:new Map(),host:true,seq:0,n:1};if(!roomCode&&!pubCode)pubCode=genCode();p.on('connection',wire);updCount();paintCode()});
   p.on('error',e=>{
     if(stale()){try{p.destroy()}catch(x){}return}
+    if(/banned|kicked/.test(String(e.message))){resetNet();try{p.destroy()}catch(x){}const ban=/banned/.test(String(e.message));setStat(ban?'This account is banned from multiplayer':'You were kicked, try again in a few minutes');if(!ban)retryJoin(60000);return} // refused by the server
     if(e.type==='unavailable-id'){
       resetNet();try{p.destroy()}catch(x){}const g=new Peer(undefined,peerOpts());keepBroker(g);
       g.on('open',()=>{if(stale()){try{g.destroy()}catch(x){}return}if(net&&net.peer===g)return;net={peer:g,conns:new Map(),host:false,seq:9999,n:0};g.on('connection',wire);connectTo(myHost);updCount()});
@@ -2480,7 +2561,7 @@ function playersInfo(){
   return [me,...[...remotes].filter(([,r])=>r.tp).map(([id,r])=>({id,pos:r.pos,hands:r.h}))];
 }
 function hostTick(dt){
-  game.syncT-=dt;if(game.syncT<=0){game.syncT=2;netSend(gameState())}   // re-broadcast now and then so nobody gets stuck out of sync
+  game.syncT-=dt;if(game.syncT<=0){game.syncT=2;netSend(gameState());netSend({t:'mesh',ids:[...net.conns].filter(([,c])=>c.open).map(([k])=>k)})}   // re-broadcast now and then so nobody gets stuck out of sync
   if(game.mode==='freeze'){freezeTick();return}
   if(game.mode!=='tag')return;
   const ids=allIds(),now=performance.now();
@@ -3242,7 +3323,8 @@ const namesBtns=()=>myUid?NAMES_OUT:NAMES_IN;
 const _shirtBtnCache=new WeakMap();
 const SHIRT_BTN={id:'shirt',x:33,y:84+Math.ceil(hatDefs.length/7)*66+2,w:140,h:36},MIC_BTN={id:'cmic',x:185,y:SHIRT_BTN.y,w:140,h:36},CANE_BTN={id:'cane',x:337,y:SHIRT_BTN.y,w:140,h:36}; // Shirt toggle: a normal wardrobe item, right under the hat thumbnails
 function withShirtBtn(a){let r=_shirtBtnCache.get(a);if(!r){r=[SHIRT_BTN,MIC_BTN,CANE_BTN].concat(a);_shirtBtnCache.set(a,r)}return r}
-let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='modes'?MODE_BTNS:menuPage==='names'?namesBtns():mainBtns();
+let pcShow=()=>{};
+let menuPage='main';const menuBtns=()=>menuPage==='cos'?withShirtBtn(hasRole('owner',myRoles,myRole)?COS_BTNS_OWN:cosBtnsFor()):menuPage==='mocap'?MOCAP_BTNS:menuPage==='modes'?MODE_BTNS:menuPage==='names'?namesBtns():menuPage==='player'?modButtons():mainBtns();
 let menuHover=-1,menuDrawKey='',menuOpen=false,mPrevReq=false,mArm=false;const mPrevTrig=[false,false];
 function rr(x,y,w,h,r){menuCx.beginPath();menuCx.moveTo(x+r,y);menuCx.arcTo(x+w,y,x+w,y+h,r);menuCx.arcTo(x+w,y+h,x,y+h,r);menuCx.arcTo(x,y+h,x,y,r);menuCx.arcTo(x,y,x+w,y,r);menuCx.closePath()}
 // little pictures of each hat for the cosmetics page (drawn once per hat+color by a tiny separate renderer)
@@ -3269,11 +3351,11 @@ function hatThumb(hi,ci){
   return c;
 }
 function drawMenu(){
-  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+cos.cane+caneState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel()+'|'+canFreeze();
+  const key=menuPage+'|'+menuHover+'|'+cos.hat+'|'+cos.col+'|'+cos.fur+'|'+cos.shirt+shirtState+'|'+cos.cmic+micState+'|'+cos.cane+caneState+'|'+stickOn+'|'+myRole+'|'+myUid+'|'+vrAcct.msg+'|'+vrAcct.email.length+'|'+vrAcct.pass.length+'|'+micOn+'|'+micOK+'|'+hearOn+'|'+sfxOn+'|'+turnMode+'|'+game.mode+'|'+isHost()+'|'+modeLeft()+'|'+mocap.rec+'|'+(mocap.times.length>>4)+'|'+mocap.busy+'|'+mocap.msg+'|'+mocap.map+'|'+mocap.players+'|'+myName()+'|'+roomCode+'|'+pubCode+'|'+headphoneOffset.x+'|'+headphoneOffset.y+'|'+stickOn+'|'+badgeOn+'|'+pepMove+'|'+isOwner()+'|'+startCodeLabel()+'|'+(modT&&modT.peer)+'|'+modMsg+'|'+modArm+'|'+canMod()+'|'+allIds().length;
   if(key===menuDrawKey)return;menuDrawKey=key;
   const x=menuCx;x.clearRect(0,0,MW,MH);
   x.fillStyle='rgba(0,0,0,.88)';rr(0,0,MW,MH,28);x.fill();
-  x.fillStyle='#fff';x.font='30px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText(menuPage==='cos'?'COSMETICS':menuPage==='mocap'?'MOCAP':menuPage==='modes'?'GAME MODE':menuPage==='names'?'NAMES AND CODES':'MENU',MW/2,43);
+  x.fillStyle='#fff';x.font='30px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText(menuPage==='cos'?'COSMETICS':menuPage==='mocap'?'MOCAP':menuPage==='modes'?'GAME MODE':menuPage==='names'?'NAMES AND CODES':menuPage==='player'?'REPORT':'MENU',MW/2,43);
   if(menuPage==='cos'){
     const hb=menuBtns()[menuHover],hovHat=hb&&hb.id.startsWith('hat:')?+hb.id.slice(4):cos.hat;
     x.fillStyle='#ccc';x.font='18px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';
@@ -3337,6 +3419,22 @@ function drawMenu(){
     x.fillStyle='#ccc';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(sessAway?'Account opened on another device':myUid?('Signed in: '+(acctLabel||'account')):(vrAcct.msg||'Sign in with Discord or Google'),MW/2,325,MW-30);
     menuTex.needsUpdate=true;return;
   }
+  if(menuPage==='player'){
+    x.textAlign='center';x.fillStyle='#ffd54a';x.font='18px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(modT?modT.name:'',MW/2,76,MW-40);
+    menuBtns().forEach((b,i)=>{
+      let col='#b45309',txt='< Back';
+      if(b.id.startsWith('rp:'))txt=REPORT_REASONS[+b.id.slice(3)];
+      else if(b.id==='rp_more'){col='#7c3aed';txt='Detailed report...'}
+      else if(b.id==='rp_kick'){col='#d9534f';txt=modArm==='kick'?'Sure? Kick':'Kick'}
+      else if(b.id==='rp_ban'){col='#8a0b0b';txt=modArm==='ban'?'Sure? Ban':'Ban'}
+      else col='#555';
+      x.fillStyle=col;rr(b.x,b.y,b.w,b.h,12);x.fill();
+      if(i===menuHover){x.strokeStyle='#fff';x.lineWidth=4;rr(b.x,b.y,b.w,b.h,12);x.stroke()}
+      x.fillStyle='#fff';x.font='19px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(txt,b.x+b.w/2,b.y+b.h/2+6,b.w-16);
+    });
+    x.fillStyle='#ffd54a';x.font='15px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(modMsg,MW/2,515,MW-30);
+    menuTex.needsUpdate=true;return;
+  }
   if(menuPage==='modes'){
     x.textAlign='center';
     menuBtns().forEach((b,i)=>{
@@ -3350,7 +3448,7 @@ function drawMenu(){
     x.fillStyle='#ffd54a';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';
     x.fillText(isHost()?(modeLeft()?'Can change again in '+fmtT(modeLeft()):'Pick a game mode'):'Only the host can change it',MW/2,370,MW-40);
     x.fillStyle='#aaa';x.font='14px "Press Start 2P", Pixelify, WebTag, sans-serif';
-    x.fillText('Freeze Tag needs 3+ players',MW/2,400,MW-20);
+    x.fillText('Freeze Tag needs 3+ players (now: '+allIds().length+')',MW/2,400,MW-20);
     menuTex.needsUpdate=true;return;
   }
   if(menuPage==='mocap'){
@@ -3378,7 +3476,7 @@ function drawMenu(){
     else if(b.id==='hear'){col=hearOn?'#3ecf6a':'#d9534f';fg=hearOn?'#000':'#fff';txt='Hear others: '+(hearOn?'ON':'OFF')}
     else if(b.id==='sfx'){col=sfxOn?'#3ecf6a':'#d9534f';fg=sfxOn?'#000':'#fff';txt='Sounds: '+(sfxOn?'ON':'OFF')}
     else if(b.id==='turn'){col=turnMode?'#3b82f6':'#666';txt='Turning: '+TURN_NAMES[turnMode]}
-    else if(b.id==='mode'){col=isHost()?'#b45309':'#444';txt='Game mode: '+modeName()+(isHost()&&canFreeze()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)')}
+    else if(b.id==='mode'){col=isHost()?'#b45309':'#444';txt='Game mode: '+modeName()+(isHost()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)')}
     else if(b.id==='cam'){col='#8b5cf6';txt='Bring camera to me'}
     else if(b.id==='cos'){col='#db2777';txt='Cosmetics  >'}
     else if(b.id==='names'){col='#7c3aed';txt='Names and codes  >'}
@@ -3410,8 +3508,12 @@ function menuClick(id){
   else if(id==='hear')setHear(!hearOn);
   else if(id==='sfx'){setSfx(!sfxOn);if(sfxOn)sfxClick()}
   else if(id==='turn'){turnMode=(turnMode+1)%3;vrSnap=false;try{localStorage.setItem('monkeTurn',turnMode)}catch(e){}}
-  else if(id==='mode'){if(isHost()){if(canFreeze()){menuPage='modes';menuHover=-1;menuDrawKey=''}else hostSetMode(game.mode==='free'?'tag':'free')}} // 3+ players: pick from a menu
+  else if(id==='mode'){if(isHost()){menuPage='modes';menuHover=-1;menuDrawKey=''}} // host picks from a menu (Freeze Tag is dimmed under 3 players)
   else if(id==='gm_free'||id==='gm_tag'||id==='gm_freeze'){if(isHost()){const m=id==='gm_free'?'free':id==='gm_tag'?'tag':'freeze';hostSetMode(m);if(game.mode===m){menuPage='main';menuHover=-1;menuDrawKey=''}}}
+  else if(id.startsWith('rp:'))modAct('report',REPORT_REASONS[+id.slice(3)]);
+  else if(id==='rp_more'){if(canMod()){setMenu(false);kbOpen('report')}}
+  else if(id==='rp_kick'){if(canMod())modAct('kick')}
+  else if(id==='rp_ban'){if(isOwner())modAct('ban')}
   else if(id==='cam'){camBring();setMenu(false)}
   else if(id==='cos'){menuPage='cos';menuHover=-1;menuDrawKey=''}
   else if(id==='shirt'){cos.shirt=cos.shirt?0:1;wearHat()}
@@ -3514,8 +3616,8 @@ function kbPaint(k){
 const kbPaintAll=()=>kb.keys.forEach(kbPaint);
 function kbDrawField(){
   const x=kb.fcx,W=kb.fcv.width,H=kb.fcv.height;x.fillStyle='#0b0b10';x.fillRect(0,0,W,H);
-  x.textBaseline='middle';x.textAlign='left';x.fillStyle='#ffd54a';x.font='54px "Press Start 2P", Pixelify, WebTag, sans-serif';if(kb.mode==='chat'){x.font='28px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText((kb.text.length>32?'...'+kb.text.slice(-29):kb.text)+'|',24,H/2+3,600)}else x.fillText((kb.mode==='pass'?'*'.repeat(kb.text.length):kb.text)+'|',24,H/2+3,600);
-  if(!kb.text){x.fillStyle='#666';x.font='32px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(kb.mode==='code'?'room code (empty = public lobby)':kb.mode==='chat'?'type a message':kb.mode==='email'?'email':kb.mode==='pass'?'password':'name',70,H/2+3);x.fillStyle='#ffd54a'}
+  x.textBaseline='middle';x.textAlign='left';x.fillStyle='#ffd54a';x.font='54px "Press Start 2P", Pixelify, WebTag, sans-serif';if(kb.mode==='chat'||kb.mode==='report'){x.font='28px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText((kb.text.length>32?'...'+kb.text.slice(-29):kb.text)+'|',24,H/2+3,600)}else x.fillText((kb.mode==='pass'?'*'.repeat(kb.text.length):kb.text)+'|',24,H/2+3,600);
+  if(!kb.text){x.fillStyle='#666';x.font='32px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(kb.mode==='code'?'room code (empty = public lobby)':kb.mode==='chat'?'type a message':kb.mode==='report'?'what happened?':kb.mode==='email'?'email':kb.mode==='pass'?'password':'name',70,H/2+3);x.fillStyle='#ffd54a'}
   x.textAlign='right';x.fillStyle='#888';x.font='32px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(kb.text.length+'/'+kb.max,W-20,H/2+3);kb.ftx.needsUpdate=true;
 }
 function kbDrawHist(){
@@ -3563,7 +3665,7 @@ function kbBuild(){
   addKey({id:'cancel',label:'CANCEL',w:2.3,col:'#d9534f'},4.85*U,top-0.8*U);
 }
 function kbOpen(mode='name'){
-  kbBuild();kb.mode=mode;kb.max=mode==='code'?16:mode==='chat'?CHAT_MAX:(mode==='email'||mode==='pass')?64:KB_MAX;kb.ret=menuPage;kb.text=mode==='code'?roomCode:mode==='chat'?'':mode==='email'?vrAcct.email:mode==='pass'?vrAcct.pass:myName();kb.shift=(mode==='name'||mode==='chat')&&!kb.text.length;kb.arm=0.6;kb.prevTrig=[true,true]; // trigger is still down from the menu click
+  kbBuild();kb.mode=mode;kb.max=mode==='report'?REPORT_MAX:mode==='code'?16:mode==='chat'?CHAT_MAX:(mode==='email'||mode==='pass')?64:KB_MAX;kb.ret=menuPage;kb.text=mode==='code'?roomCode:(mode==='chat'||mode==='report')?'':mode==='email'?vrAcct.email:mode==='pass'?vrAcct.pass:myName();kb.shift=(mode==='name'||mode==='chat')&&!kb.text.length;kb.arm=0.6;kb.prevTrig=[true,true]; // trigger is still down from the menu click
   kb.keys.forEach(k=>{k.off=0;k.target=0;k.flash=0;k.down=false;k.mesh.position.z=KB_FRONT+KB_KD/2;kbPaint(k)});kbDrawField();
   kb.hm.visible=(mode==='chat');if(mode==='chat')kbDrawHist(); // chat history above the keyboard
   const xc=renderer.xr.getCamera();rig.localToWorld(_kH.copy(xc.position));_mq.copy(rig.quaternion).multiply(xc.quaternion);
@@ -3577,6 +3679,7 @@ function kbClose(apply){
   if(apply){
     if(kb.mode==='chat'){chatSend(kb.text);return} // chat: send it and go straight back to playing (no menu)
     if(kb.mode==='code')switchRoom(kb.text); // empty = back to the public lobby
+    else if(kb.mode==='report'){if(kb.text.trim())modAct('report','other',kb.text.trim())}
     else if(kb.mode==='email')vrAcct.email=kb.text.trim();
     else if(kb.mode==='pass')vrAcct.pass=kb.text;
     else{const inp=$('mpname');inp.value=kb.text.trim().slice(0,KB_MAX)||'Monke';inp.dispatchEvent(new Event('input'))} // same path as typing the name on desktop
@@ -3587,7 +3690,7 @@ function kbClose(apply){
 function kbPress(k,hand){
   const d=k.def;
   if(d.c){if(kb.text.length<kb.max){kb.text+=(/[A-Z]/.test(d.c)&&!kb.shift)?d.c.toLowerCase():d.c;if(kb.shift){kb.shift=false;kbPaintAll()}}}
-  else if(d.id==='space'){if((kb.mode==='name'||kb.mode==='chat')&&kb.text.length&&kb.text.length<kb.max&&!kb.text.endsWith(' '))kb.text+=' '}
+  else if(d.id==='space'){if((kb.mode==='name'||kb.mode==='chat'||kb.mode==='report')&&kb.text.length&&kb.text.length<kb.max&&!kb.text.endsWith(' '))kb.text+=' '}
   else if(d.id==='back'){kb.text=kb.text.slice(0,-1);if(!kb.text.length&&(kb.mode==='name'||kb.mode==='chat')){kb.shift=true;kbPaintAll()}}
   else if(d.id==='shift'){kb.shift=!kb.shift;kbPaintAll()}
   else if(d.id==='ok'){kbClose(true);return}
@@ -3655,11 +3758,11 @@ const lbIt=id=>(game.mode==='tag'||game.mode==='freeze')&&game.phase!=='wait'&&(
 const lbFz=id=>game.mode==='freeze'&&game.phase!=='wait'&&game.frozen.has(id);
 const lbFur=v=>'#'+((typeof v==='number'&&v>=0?v:FUR_ORIG)&0xffffff).toString(16).padStart(6,'0');
 function lbRows(){
-  // rows are listed in join order (the lobby's join number, 0 = first in), so you only show first if you really joined first
+  // the host (the one who can change the game mode) is always first, marked with a star; everyone else is in join order
   const sq=v=>Number.isFinite(v)?v:9999;
-  const rows=[{id:null,name:myName(),fur:cos.fur,me:true,it:lbIt(myId()),fz:lbFz(myId()),talk:myTalking,seq:sq(net&&net.seq)},
-    ...[...remotes].slice(0,MAX_PLAYERS-1).map(([id,r])=>{const v=voiceCalls.get(id);return{id,name:r.name||'Monke',fur:r.g.fur,it:lbIt(id),fz:lbFz(id),talk:!!(v&&v.talking&&!mutedIds.has(id)),seq:sq(r.seq)}})];
-  return rows.map((r,i)=>[r,i]).sort((a,b)=>a[0].seq-b[0].seq||a[1]-b[1]).map(x=>x[0]); // ties keep their old order
+  const rows=[{id:null,name:myName(),fur:cos.fur,me:true,it:lbIt(myId()),fz:lbFz(myId()),talk:myTalking,seq:sq(net&&net.seq),host:isHost()},
+    ...[...remotes].slice(0,MAX_PLAYERS-1).map(([id,r])=>{const v=voiceCalls.get(id);return{id,name:r.name||'Monke',fur:r.g.fur,it:lbIt(id),fz:lbFz(id),talk:!!(v&&v.talking&&!mutedIds.has(id)),seq:sq(r.seq),host:!!net&&!net.host&&isHostKey(id)}})];
+  return rows.map((r,i)=>[r,i]).sort((a,b)=>b[0].host-a[0].host||a[0].seq-b[0].seq||a[1]-b[1]).map(x=>x[0]); // ties keep their old order
 }
 function lbSpeaker(x,cx,cy){ // speaker cone + two sound waves, drawn with canvas paths
   x.fillStyle='#fff';x.beginPath();
@@ -3669,7 +3772,7 @@ function lbSpeaker(x,cx,cy){ // speaker cone + two sound waves, drawn with canva
 }
 function lbDraw(out){ // out = a spare canvas for the mocap export: same board, no mute column
   const rows=lbRows();
-  const sig=(amBanned()?'BAN':'ok')+(roomCode?'P':pubCode)+'|'+game.mode+'|'+LB.hover+'|'+rows.map(r=>r.name+':'+r.fur+':'+r.it+':'+(r.fz?1:0)+':'+(r.id&&mutedIds.has(r.id)?1:0)+':'+(r.talk?1:0)).join(',');
+  const sig=(amBanned()?'BAN':'ok')+(roomCode?'P':pubCode)+'|'+game.mode+'|'+LB.hover+'|'+rows.map(r=>(r.host?'*':'')+r.name+':'+r.fur+':'+r.it+':'+(r.fz?1:0)+':'+(r.id&&mutedIds.has(r.id)?1:0)+':'+(r.talk?1:0)).join(',');
   if(!out){if(sig===LB.sig)return;LB.sig=sig}
   const x=out?out.getContext('2d'):LB.cx;x.clearRect(0,0,LB_W,LB_H);
   if(amBanned()){ // banned: red board with BANNED all over it, nothing else
@@ -3685,21 +3788,24 @@ function lbDraw(out){ // out = a spare canvas for the mocap export: same board, 
   x.fillText('ROOM ID: '+(roomCode?'PRIVATE':(pubCode||'...')),24,38,464);
   x.fillText('GAME MODE: '+modeName(),24,70,464);
   x.fillStyle='#ffd54a';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';
-  x.fillText('PLAYER',24,112);x.fillText('COLOR',236,112);x.textAlign='center';if(!out){x.fillText('MUTE',424,112);LB.btns=[]}
+  x.fillText('PLAYER',24,112);x.fillText('COLOR',236,112);x.textAlign='center';if(!out){x.font='11px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText('MUTE',394,112);x.fillText('REPORT',457,112);LB.btns=[]}
   rows.forEach((r,i)=>{
     const y=LB_Y+i*LB_ROW;
     x.fillStyle='#ffffff18';x.fillRect(16,y,480,40);
-    x.textAlign='left';x.fillStyle='#fff';x.font='22px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText(r.name,24,y+27,200);
+    x.textAlign='left';x.fillStyle='#fff';x.font='22px "Press Start 2P", Pixelify, WebTag, sans-serif';x.fillText((r.host?'\u2605 ':'')+r.name,24,y+27,200);
     if(r.fur<0){const gr=x.createLinearGradient(236,0,278,0);['red','yellow','lime','cyan','blue','magenta'].forEach((c,j)=>gr.addColorStop(j/5,c));x.fillStyle=gr}else x.fillStyle=lbFur(r.fur);
     x.fillRect(236,y+5,40,30);
     if(r.talk)lbSpeaker(x,303,y+20); // little speaker icon while this player is talking
     if(r.it){x.fillStyle=game.mode==='freeze'?'#6ec6ff':'#ff6b5e';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('IT',334,y+27)}
     else if(r.fz){x.fillStyle='#bfe9ff';x.font='16px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='left';x.fillText('ICE',322,y+26)}
     if(!r.me&&!out){ // no mute button on your own row
-      const m=mutedIds.has(r.id),b={id:r.id,x:366,y:y+3,w:116,h:34};LB.btns.push(b);
+      const m=mutedIds.has(r.id),b={id:r.id,x:366,y:y+3,w:56,h:34},rb={id:r.id,report:true,x:426,y:y+3,w:62,h:34};LB.btns.push(b);
       x.fillStyle=m?'#d9534f':'#d6dbc7';x.fillRect(b.x,b.y,b.w,b.h);
       if(LB.btns.length-1===LB.hover){x.strokeStyle='#ffd54a';x.lineWidth=5;x.strokeRect(b.x+2,b.y+2,b.w-4,b.h-4)}
-      x.fillStyle=m?'#fff':'#222';x.font='20px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText(m?'MUTED':'MUTE',b.x+b.w/2,b.y+25);
+      x.fillStyle=m?'#fff':'#222';x.font='10px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText(m?'MUTED':'MUTE',b.x+b.w/2,b.y+22,b.w-4);
+      LB.btns.push(rb);x.fillStyle='#b45309';x.fillRect(rb.x,rb.y,rb.w,rb.h);
+      if(LB.btns.length-1===LB.hover){x.strokeStyle='#ffd54a';x.lineWidth=5;x.strokeRect(rb.x+2,rb.y+2,rb.w-4,rb.h-4)}
+      x.fillStyle='#fff';x.fillText('REPORT',rb.x+rb.w/2,rb.y+22,rb.w-4);
     }
   });
   if(rows.length===1){x.fillStyle='#bfe3c4';x.font='18px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText('Nobody else is here yet',LB_W/2,LB_Y+LB_ROW+27)}
@@ -3712,6 +3818,12 @@ function lbRayHit(o,d,far){ // -> {dist,btn} or null
 }
 function lbPress(bi,hand){
   const b=LB.btns[bi];if(!b)return;
+  if(b.report){
+    if(!modPick(b.id))return;sfxClick();
+    if(renderer.xr.isPresenting){pulse(gpOfCtrl(hand));setMenu(true);menuPage='player';menuHover=-1;menuDrawKey='';drawMenu()}
+    else{document.exitPointerLock();pcShow('player')}
+    return;
+  }
   if(mutedIds.has(b.id))mutedIds.delete(b.id);else mutedIds.add(b.id);
   sfxClick();if(hand>=0)pulse(gpOfCtrl(hand));LB.sig='';lbDraw();
 }
@@ -3921,8 +4033,12 @@ function renderCamInner(){
   r2.setRenderTarget(null);
   r2.setScissorTest(false);
   r2.setClearColor(0x000000,1);
-  const mirVis=selfMirror?selfMirror.visible:true;if(selfMirror)selfMirror.visible=false; // no mirror inside the camera view: it would add a whole extra scene pass
-  try{r2.render(scene,c2)}finally{if(selfMirror)selfMirror.visible=mirVis}
+  // the camera gets its own mirror (a render target can't be shared between two renderers): swap the two just for this shot.
+  // It only draws when the mirror is actually in frame and close enough, so other shots cost nothing extra.
+  const mirVis=selfMirror?selfMirror.visible:false;if(selfMirror)selfMirror.visible=false;
+  const cMir=mirSpec&&c2.position.distanceTo(_mirM.set(mirSpec.x,mirSpec.y,mirSpec.z))<MIRROR_OFF_DIST?ensureCamMirror(r2):null;
+  if(cMir)cMir.visible=true;
+  try{r2.render(scene,c2)}finally{if(cMir)cMir.visible=false;if(selfMirror)selfMirror.visible=mirVis}
   if(P.tag)P.tag.visible=tagWas;chatPass(false);
   // Preview for the 16:9 screen on the camera model: portrait gets black bars here only, never in the capture.
   pc.fillStyle='#000';pc.fillRect(0,0,960,540);
@@ -3955,16 +4071,17 @@ const title=document.createElement('div');title.id='pmtitle';pm.appendChild(titl
 const pages={},upds=[];
 const mk=n=>{const d=document.createElement('div');pages[n]=d;pm.appendChild(d);return d};
 const refresh=()=>upds.forEach(u=>u());
-const show=n=>{if(n==='mocap'&&!isOwner())n='main';Object.entries(pages).forEach(([k,d])=>d.style.display=k===n?'block':'none');title.textContent={main:'MENU',cos:'COSMETICS',names:'NAMES AND CODES',mocap:'MOCAP',chat:'CHAT',modes:'GAME MODE'}[n];if(n==='chat')setTimeout(()=>chIn.focus(),0);if(n==='names'){const t=document.getElementById('tabNames');if(t)t.click()}refresh()};
+const show=n=>{if(n==='mocap'&&!isOwner())n='main';Object.entries(pages).forEach(([k,d])=>d.style.display=k===n?'block':'none');title.textContent={main:'MENU',cos:'COSMETICS',names:'NAMES AND CODES',mocap:'MOCAP',chat:'CHAT',modes:'GAME MODE',player:'REPORT'}[n];if(n==='chat')setTimeout(()=>chIn.focus(),0);if(n==='names'){const t=document.getElementById('tabNames');if(t)t.click()}refresh()};
 const btn=(pg,fn,upd)=>{const b=document.createElement('button');b.className='pmb';b.onclick=()=>{fn();refresh()};pg.appendChild(b);upds.push(()=>{const r=upd();b.textContent=r[0];b.style.background=r[1];b.style.color=r[2]||'#fff';b.style.opacity=r[3]?.45:1});return b};
 const onoff=(v,t,x)=>[t+': '+(v?'ON':'OFF')+(x||''),v?'#3ecf6a':'#d9534f',v?'#000':'#fff'];
 const resume=()=>renderer.domElement.requestPointerLock();
-const main=mk('main'),cp=mk('cos'),np=mk('names'),mp=mk('mocap'),chp=mk('chat'),mdp=mk('modes');
+const main=mk('main'),cp=mk('cos'),np=mk('names'),mp=mk('mocap'),chp=mk('chat'),mdp=mk('modes'),rpp=mk('player');
+pcShow=show;
 const back=pg=>btn(pg,()=>show('main'),()=>['< Back','#555']);
 btn(main,()=>setMic(!micOn),()=>onoff(micOn,'Mic',micOn&&micOK===false?' (no mic)':''));
 btn(main,()=>setHear(!hearOn),()=>onoff(hearOn,'Hear others'));
 btn(main,()=>{setSfx(!sfxOn);if(sfxOn)sfxClick()},()=>onoff(sfxOn,'Sounds'));
-btn(main,()=>{if(!isHost())return;if(canFreeze())show('modes');else hostSetMode(game.mode==='free'?'tag':'free')},()=>['Game mode: '+modeName()+(isHost()&&canFreeze()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)'),isHost()&&!modeLeft()?'#b45309':'#444']);
+btn(main,()=>{if(!isHost())return;show('modes')},()=>['Game mode: '+modeName()+(isHost()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)'),isHost()&&!modeLeft()?'#b45309':'#444']);
 btn(main,()=>{camBring();resume()},()=>['Bring camera to me','#8b5cf6']);
 btn(main,()=>show('cos'),()=>['Cosmetics  >','#db2777']);
 btn(main,()=>show('names'),()=>['Names and codes  >','#7c3aed']);
@@ -3975,6 +4092,15 @@ gb.className='pmb';gb.style.background='#2a9df4';gb.style.color='#fff';main.appe
 btn(main,resume,()=>['Resume','#444']);
 const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat. Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
 back(mdp);
+{back(rpp);const who=document.createElement('div');who.className='pmmsg';rpp.appendChild(who);upds.push(()=>{who.textContent=modT?modT.name:''});
+REPORT_REASONS.forEach(t=>btn(rpp,()=>modAct('report',t),()=>[t,'#b45309']));
+const why=document.createElement('input');why.maxLength=REPORT_MAX;why.placeholder='What happened?';why.style.cssText='width:100%;box-sizing:border-box;padding:10px;margin:8px 0';rpp.appendChild(why);
+['keydown','keyup'].forEach(ev=>why.addEventListener(ev,e=>e.stopPropagation()));
+const more=btn(rpp,()=>{if(why.value.trim()){modAct('report','other',why.value.trim());why.value=''}},()=>['Send detailed report','#7c3aed']);
+const kickB=btn(rpp,()=>modAct('kick'),()=>[modArm==='kick'?'Sure? Kick':'Kick','#d9534f']);
+const banB=btn(rpp,()=>modAct('ban'),()=>[modArm==='ban'?'Sure? Ban':'Ban','#8a0b0b']);
+const res=document.createElement('div');res.className='pmmsg';rpp.appendChild(res);
+upds.push(()=>{res.textContent=modMsg;why.style.display=more.style.display=kickB.style.display=canMod()?'':'none';banB.style.display=isOwner()?'':'none'})}
 [['free','CASUAL'],['tag','INFECTION'],['freeze','FREEZE TAG']].forEach(([m,nm])=>btn(mdp,()=>{if(isHost()){hostSetMode(m);if(game.mode===m)show('main')}},()=>{const cur=game.mode===m,dis=!cur&&(!isHost()||modeLeft()>0||(m==='freeze'&&!canFreeze()));return [nm+(cur?' (ON)':''),cur?'#3ecf6a':(isHost()?'#b45309':'#444'),cur?'#000':'#fff',dis]}));
 {const md=document.createElement('div');md.className='pmmsg';mdp.appendChild(md);upds.push(()=>{md.textContent=(isHost()?(modeLeft()?'Can change again in '+fmtT(modeLeft())+'. ':''):'Only the host can change the game mode. ')+'Freeze Tag needs 3+ players.'})}
 back(cp);cp.appendChild(cosEl);
@@ -4179,6 +4305,22 @@ function ensureMirror(){
   return mir;
 }
 let mirDone=-1;
+let camMirror=null;
+function ensureCamMirror(camRenderer){
+  if(camMirror)return camMirror;
+  const mir=new Reflector(new THREE.PlaneGeometry(3,2.2),{clipBias:0.003,textureWidth:960,textureHeight:704,color:0xdddddd,multisample:0});
+  mir.position.set(mirSpec.x,mirSpec.y,mirSpec.z);mir.rotation.y=mirSpec.yaw;
+  const orig=mir.onBeforeRender;
+  mir.onBeforeRender=function(...a){
+    if(a[0]!==camRenderer)return;
+    const was=selfHeadHidden;
+    if(was)setSelfHead(false); // FIRST mode hides your head for the camera, but the reflection should still have it
+    setTagFlip(true);
+    try{orig.apply(this,a)}finally{setTagFlip(false);if(was)setSelfHead(true)}
+  };
+  mir.visible=false;mir.userData.noMocap=true; // only switched on while the camera draws
+  scene.add(mir);camMirror=mir;return mir;
+}
 
 // on-screen error report (so a broken frame is visible instead of silently freezing part of the game)
 const errBox=document.createElement('div');errBox.style.cssText='position:fixed;left:8px;bottom:8px;max-width:70vw;z-index:99999;background:#400c;color:#ffb0b0;font:12px monospace;padding:6px 10px;border-radius:6px;white-space:pre-wrap;display:none;pointer-events:auto';
