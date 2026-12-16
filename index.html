@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<html lang="en"><head><meta charset="utf-8"><meta name="build" content="20261216-223000"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#000000">
 <title>Web Tag</title>
@@ -2733,8 +2733,10 @@ addEventListener('mouseup',e=>btn[e.button]=false);
 $('help').addEventListener('click',()=>renderer.domElement.requestPointerLock());
 let hasPlayed=false;document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===renderer.domElement;if(locked){hasPlayed=true;document.body.classList.add('played');document.body.classList.remove('menu');try{gal.style.display='none'}catch(e){}}else if(hasPlayed)document.body.classList.add('menu');$('help').style.display=locked?'none':'flex'});
 $('msg').innerHTML='<b>WEB TAG</b><br><b>WASD</b> move &middot; <b>Arrow keys</b> rotate camera &middot; <b>Space</b> jump &middot; <b>Q / E</b> hold + mouse = left / right arm<br>Space by a wall = wall jump &middot; Q / E + push on ground/walls = arm move &middot; flick into a wall = bounce<br><b>P / V</b> third-person view<br><b>VR:</b> open this page in your headset browser and tap <b>ENTER VR</b>.<br>The lobby host can switch Casual / Tag in the lobby box.<br>';document.body.classList.remove('loading');
-// Held-camera delay: when you carry the camera (hold G) it eases toward where you aim instead of snapping. Menu > Held camera delay.
+// Held-camera delay: when you carry the camera (G) it eases toward where you aim instead of snapping. Menu > Held camera delay.
 const LAG={on:(()=>{try{return localStorage.getItem('monkeCamLag')!=='0'}catch(e){return true}})(),tau:0.11};
+const CARRY={stick:false,last:-1e9,dist:0,TAP_MS:350}; // hold G to carry; tap G twice fast to keep holding it, press once to let go
+
 const lagSet=v=>{LAG.on=!!v;try{localStorage.setItem('monkeCamLag',LAG.on?'1':'0')}catch(e){}};
 addEventListener('mousemove',e=>{
   if(!locked)return;
@@ -4001,9 +4003,9 @@ function placeCam(){
   cm.updateMatrixWorld(true);hs.forEach(h=>h.hold=null);
 }
 // PC: C (or Menu > Bring camera to me) takes the camera out. A line from your head points where you look:
-// click a button to press it (hold on FOV), hold G to carry the camera, C again puts it away.
-let pcOut=false,pcHit=null,pcCarry=0,pcDown=false,pcG=false,wasXr=false;
-const pcTgt=new THREE.Object3D(),pcO=V(),pcD=V(),pcE=new THREE.Euler(),pcRay=new THREE.Raycaster();pcRay.far=4;
+// click a button to press it (hold on FOV), hold G to carry the camera (double-tap = stays held), C again puts it away.
+let pcOut=false,pcHit=null,pcCarry=0,pcDown=false,pcG=false,pcWasCarry=false,wasXr=false;
+const pcDirS=V(),pcO=V(),pcD=V(),pcE=new THREE.Euler(),pcRay=new THREE.Raycaster();pcRay.far=4;
 const headLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(),V(0,0,-1)]),new THREE.LineBasicMaterial({color:0xffd54a,fog:false}));
 headLine.visible=false;headLine.frustumCulled=false;headLine.userData.noMocap=true;scene.add(headLine);
 function pcAim(){ // where your head is and where it points
@@ -4015,16 +4017,19 @@ camBring=()=>{if(renderer.xr.isPresenting){rig.updateMatrixWorld(true);headPose(
 const pcLocked=()=>document.pointerLockElement===renderer.domElement;
 addEventListener('keydown',e=>{
   if(renderer.xr.isPresenting||!pcLocked()||e.repeat||/^(INPUT|TEXTAREA)$/.test(e.target.tagName))return;
-  if(e.code==='KeyC'){if(pcOut){pcOut=false;cdCancel();stopCapture()}else camBring()}
-  if(e.code==='KeyG')pcG=true;
+  if(e.code==='KeyC'){pcG=false;if(pcOut){pcOut=false;cdCancel();stopCapture()}else camBring()}
+  if(e.code==='KeyG'){
+    const now=performance.now();
+    if(CARRY.stick&&pcG){pcG=CARRY.stick=false;CARRY.last=-1e9} // locked: one press lets go
+    else{
+      CARRY.stick=now-CARRY.last<CARRY.TAP_MS;pcG=true;
+      if(CARRY.stick&&CARRY.dist)pcCarry=CARRY.dist; // second tap: take it straight back, even if it lagged off your aim
+      if(!CARRY.stick)CARRY.dist=0;
+      CARRY.last=CARRY.stick?-1e9:now;
+    }
+  }
 });
-addEventListener('keyup',e=>{if(e.code==='KeyG')pcG=false});
-addEventListener('wheel',e=>{ // holding G + scroll wheel: scroll up pushes the camera away, scroll down pulls it closer
-  if(renderer.xr.isPresenting||!pcLocked()||!pcOut||!pcG||!pcCarry)return;
-  e.preventDefault();
-  const d=e.deltaMode===1?e.deltaY*33:e.deltaMode===2?e.deltaY*400:e.deltaY;
-  pcCarry=Math.max(.4,Math.min(10,pcCarry-d*.0035));
-},{passive:false,capture:true});
+addEventListener('keyup',e=>{if(e.code==='KeyG'&&!CARRY.stick){CARRY.dist=pcCarry;pcG=false}});
 addEventListener('mousedown',e=>{ // capture phase: a click on a camera button doesn't also reach the game
   if(e.button!==0||renderer.xr.isPresenting||!pcLocked()||!pcOut||!pcHit)return;
   e.stopImmediatePropagation();pcDown=true;
@@ -4037,18 +4042,21 @@ function pcCamTick(dt){
   if(!pcLocked()){pcCarry=0;pcDown=false;pcG=false;camFrame(dt,pcO);return}
   pcAim();cm.updateMatrixWorld(true);pcRay.set(pcO,pcD);
   const hit=pcRay.intersectObjects(hitObjs,false)[0];
+  if(CARRY.stick&&pcG&&!pcCarry&&!hit)pcG=CARRY.stick=false; // double-tapped without aiming at the camera
   if(!pcG)pcCarry=0;else if(!pcCarry&&hit)pcCarry=Math.max(.6,hit.distance);
   buttons.forEach(b=>b.userData.dn=false);
   if(pcCarry){
-    if(LAG.on&&!key.KeyW&&!document.body.classList.contains('touch')){ // PC only, and not while you're walking forward (W), so the camera can't trail into your face: ease toward the aim point so the camera trails a little behind your look
-      pcTgt.position.copy(pcO).addScaledVector(pcD,pcCarry);pcTgt.lookAt(pcO);pcTgt.updateMatrixWorld(true);
-      const a=1-Math.exp(-dt/LAG.tau);cm.position.lerp(pcTgt.position,a);cm.quaternion.slerp(pcTgt.quaternion,a);cm.updateMatrixWorld(true);
+    if(LAG.on&&!document.body.classList.contains('touch')){ // PC only: the camera swings around you a little behind your aim, but its distance from you is exact
+      if(!pcWasCarry){pcDirS.copy(cm.position).sub(pcO);if(pcDirS.lengthSq()<1e-4)pcDirS.copy(pcD);pcDirS.normalize()}
+      pcDirS.lerp(pcD,1-Math.exp(-dt/LAG.tau));if(pcDirS.lengthSq()<1e-6)pcDirS.copy(pcD);pcDirS.normalize();
+      cm.position.copy(pcO).addScaledVector(pcDirS,pcCarry);cm.lookAt(pcO);cm.updateMatrixWorld(true);
     }else{cm.position.copy(pcO).addScaledVector(pcD,pcCarry);cm.lookAt(pcO);cm.updateMatrixWorld(true)}
   }
   else if(hit&&hit.object.userData.id){
     const u=hit.object.userData;pcHit=u;u.t=.12;
     if(pcDown){u.dn=true;if(u.id==='fovm')cst.fov-=40*dt;if(u.id==='fovp')cst.fov+=40*dt}
   }
+  pcWasCarry=!!pcCarry;
   // the line starts at your chin so you can see it in first person
   const p=headLine.geometry.attributes.position,len=pcCarry?Math.max(.3,cm.position.distanceTo(pcO)):(hit?hit.distance:3);
   p.setXYZ(0,pcO.x,pcO.y-.12*SIZE,pcO.z);p.setXYZ(1,pcO.x+pcD.x*len,pcO.y+pcD.y*len,pcO.z+pcD.z*len);p.needsUpdate=true;
@@ -4150,6 +4158,7 @@ btn(main,()=>setHear(!hearOn),()=>onoff(hearOn,'Hear others'));
 btn(main,()=>{setSfx(!sfxOn);if(sfxOn)sfxClick()},()=>onoff(sfxOn,'Sounds'));
 btn(main,()=>{if(!isHost())return;show('modes')},()=>['Game mode: '+modeName()+(isHost()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)'),isHost()&&!modeLeft()?'#b45309':'#444']);
 btn(main,()=>lagSet(!LAG.on),()=>onoff(LAG.on,'Held camera delay'));
+
 btn(main,()=>{camBring();resume()},()=>['Bring camera to me','#8b5cf6']);
 btn(main,()=>show('cos'),()=>['Cosmetics  >','#db2777']);
 btn(main,()=>show('names'),()=>['Names and codes  >','#7c3aed']);
@@ -4158,7 +4167,7 @@ if(window.__fs)btn(main,()=>window.__fs.toggle(),()=>[window.__fs.is()?'Exit ful
 btn(main,()=>show('chat'),()=>['\u{1F4AC} Chat  >','#f59e0b','#000',amBanned()]);
 gb.className='pmb';gb.style.background='#2a9df4';gb.style.color='#fff';main.appendChild(gb);
 btn(main,resume,()=>['Resume','#444']);
-const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat, C camera (click its buttons, hold G to move it, G + scroll wheel = farther / closer). Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
+const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat, C camera (click its buttons, aim at it + hold G to carry it, double-tap G to keep holding). Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
 back(mdp);
 {back(hwp);const hw=document.createElement('div');hw.id='pmhow';hw.innerHTML=
 '<h3>THE GOAL</h3><p>Web Tag is a Gorilla-Tag-style game. You swing your arms to push off the ground and walls, and you play tag against other players. The lobby host picks the game mode.</p>'+
@@ -4179,9 +4188,9 @@ back(mdp);
 '<h3>OTHER KEYS</h3><ul>'+
 '<li><kbd>M</kbd> open this menu (click the game to jump back in)</li>'+
 '<li><kbd>Enter</kbd> or <kbd>/</kbd> chat</li>'+
-'<li><kbd>C</kbd> bring your camera to you &middot; aim at it and hold <kbd>G</kbd> to carry it, and scroll the wheel to push it away / pull it closer</li>'+
+'<li><kbd>C</kbd> bring your camera to you &middot; aim at it and press <kbd>G</kbd> to pick it up (press <kbd>G</kbd> again to put it down), and scroll the wheel to push it away / pull it closer</li>'+
 '<li>Camera <b>TIMER</b> button: click to cycle Off / 3s / 5s / 10s. With a timer on, PHOTO counts down (click PHOTO again to cancel)</li></ul>'+
-'<p style="color:#bbb;font-size:14px">Tip: the camera you carry with G follows a little behind your aim (not while you walk forward with W). Turn that off with Held camera delay in the main menu.</p>';
+'<p style="color:#bbb;font-size:14px">Tip: the camera you carry swings a little behind your aim. Turn that off with Held camera delay in the main menu.</p>';
 hwp.appendChild(hw);back(hwp)}
 {back(rpp);const who=document.createElement('div');who.className='pmmsg';rpp.appendChild(who);upds.push(()=>{who.textContent=modT?modT.name:''});
 REPORT_REASONS.forEach(t=>btn(rpp,()=>modAct('report',t),()=>[t,'#b45309']));
@@ -4500,9 +4509,21 @@ function ensureCamMirror(camRenderer){
 // round it waits for the round to end, unless it's 3+ minutes past time and only one player is still untagged.
 const UPD_CHECK_MS=60000,UPD_WAIT_MS=10*60000,UPD_STALL_MS=3*60000;
 let verNow=null,verSeen=null,updAt=0,updGoing=false,updSaid=0,updShowUntil=0;
+const BUILD_ID=(document.querySelector('meta[name="build"]')||{}).content||'',bld={seen:null};
+async function fetchBuild(){ // read the build tag from the live file's first few KB (the tag sits at the very top of the page)
+  try{const r=await fetch(location.pathname+'?check='+Date.now(),{cache:'no-store',headers:{Range:'bytes=0-8191'}});
+    if(!r.ok)return null;const m=(await r.text()).slice(0,16384).match(/<meta name="build" content="([^"]+)"/);return m?m[1]:null}
+  catch(e){return null}
+}
 async function checkVersion(){
   if(updAt||!location.protocol.startsWith('http'))return;
   try{
+    const nb=BUILD_ID?await fetchBuild():null;
+    if(nb){ // build tag found: a different tag seen twice = new version uploaded
+      if(nb===BUILD_ID){bld.seen=null;return}
+      if(nb!==bld.seen){bld.seen=nb;setTimeout(checkVersion,10000);return}
+      updAt=performance.now()+UPD_WAIT_MS;return
+    }
     const r=await fetch(location.pathname+'?check='+Date.now(),{method:'HEAD',cache:'no-store'});
     const v=r.ok&&(r.headers.get('etag')||r.headers.get('last-modified'));if(!v)return;
     if(verNow===null){verNow=v;return}
