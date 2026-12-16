@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="build" content="20261216-223000"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<html lang="en"><head><meta charset="utf-8"><meta name="build" content="20261216-225500"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#000000">
 <title>Web Tag</title>
@@ -3928,7 +3928,9 @@ try{
     for(const d of BTN_DEFS){
       if(!root.getObjectByName('Button_'+d[1])){const c=src.clone(true);c.name='Button_'+d[1];src.parent.add(c)}
     }
-    BTN_DEFS.forEach((d,i)=>{need('Button_'+d[1]).position.x=(i-(BTN_DEFS.length-1)/2)*(.45/(BTN_DEFS.length-1))});
+    // two rows of 4 (BTN_DEFS order), slid up/down along the tilted button face, and a bit bigger
+    BTN_DEFS.forEach((d,i)=>{const b=need('Button_'+d[1]),up=V(0,1,0).applyQuaternion(b.quaternion);
+      b.position.addScaledVector(up,i<4?.033:-.033);b.position.x=(i%4-1.5)*.105;b.scale.setScalar(1.15)});
   }
   for(const d of BTN_DEFS){
     const b=need('Button_'+d[1]);
@@ -3938,7 +3940,10 @@ try{
     b.draw=(txt,bg,fg,ac)=>{
       x.fillStyle=bg;x.fillRect(0,0,W,H);x.strokeStyle=ac;x.lineWidth=6;x.beginPath();
       if(x.roundRect)x.roundRect(5,5,W-10,H-10,22);else x.rect(5,5,W-10,H-10);x.stroke();
-      x.fillStyle=fg;x.font='bold '+(txt.length>4?42:50)+'px sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText(txt,W/2,H/2+3);t.needsUpdate=true;
+      x.fillStyle=fg;x.font='bold '+(txt.length>4?42:50)+'px sans-serif';x.textAlign='center';x.textBaseline='middle';
+      if(d[0]==='mode'){x.fillText(txt,W/2,H/2+22);x.font='bold 30px sans-serif';x.fillText('ORIENTATION',W/2,42,W-24)} // small title, current shape underneath
+      else x.fillText(txt,W/2,H/2+3);
+      t.needsUpdate=true;
     };
     b.userData={id:d[0],txt:d[1],ac:d[2],t:0,k:'',p:0,dn:false,dip:0,rest:b.position.clone(),dir:V(0,0,1).applyQuaternion(b.quaternion)};
     buttons.push(b);
@@ -3948,7 +3953,7 @@ try{
 }catch(e){console.error('Camera model failed to load:',e)}
 let infoKey='';
 function ui(){
-  buttons.forEach(b=>{const u=b.userData,on=u.t>0||(u.id==='rec'&&cst.rec)||(u.id==='flip'&&cst.mode===2)||(u.id==='first'&&cst.firstPerson)||(u.id==='timer'&&cst.timer>0),txt=u.id==='rec'&&cst.rec?'STOP':u.id==='timer'&&cst.timer>0?cst.timer+'s':u.txt,k=txt+on;
+  buttons.forEach(b=>{const u=b.userData,on=u.t>0||(u.id==='rec'&&cst.rec)||(u.id==='flip'&&cst.mode===2)||(u.id==='first'&&cst.firstPerson)||(u.id==='timer'&&cst.timer>0),txt=u.id==='rec'&&cst.rec?'STOP':u.id==='timer'&&cst.timer>0?cst.timer+'s':u.id==='mode'?(cst.orientation===0?'WIDE':'TALL'):u.txt,k=txt+on;
     if(k!==u.k){u.k=k;b.draw(txt,on?(u.id==='rec'?'#d11a2a':'#2a9df4'):'#202632','#fff',u.ac)}});
   const t=(cst.orientation===0?'HORIZONTAL':'VERTICAL')+'  '+(cst.firstPerson?'1ST':'CAM')+'  FOV '+Math.round(cst.fov)+'°'+(cst.timer>0?'  TIMER '+cst.timer+'s':'')+(cst.rec?'   ● REC':'');
   if(t!==infoKey){infoKey=t;info.draw(t,'#10131a','#9ee7ff')}
