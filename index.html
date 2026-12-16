@@ -4040,7 +4040,7 @@ function pcCamTick(dt){
   if(!pcG)pcCarry=0;else if(!pcCarry&&hit)pcCarry=Math.max(.6,hit.distance);
   buttons.forEach(b=>b.userData.dn=false);
   if(pcCarry){
-    if(LAG.on&&!document.body.classList.contains('touch')){ // PC only: ease toward the aim point so the camera trails a little behind your look
+    if(LAG.on&&!key.KeyW&&!document.body.classList.contains('touch')){ // PC only, and not while you're walking forward (W), so the camera can't trail into your face: ease toward the aim point so the camera trails a little behind your look
       pcTgt.position.copy(pcO).addScaledVector(pcD,pcCarry);pcTgt.lookAt(pcO);pcTgt.updateMatrixWorld(true);
       const a=1-Math.exp(-dt/LAG.tau);cm.position.lerp(pcTgt.position,a);cm.quaternion.slerp(pcTgt.quaternion,a);cm.updateMatrixWorld(true);
     }else{cm.position.copy(pcO).addScaledVector(pcD,pcCarry);cm.lookAt(pcO);cm.updateMatrixWorld(true)}
@@ -4181,7 +4181,7 @@ back(mdp);
 '<li><kbd>Enter</kbd> or <kbd>/</kbd> chat</li>'+
 '<li><kbd>C</kbd> bring your camera to you &middot; aim at it and hold <kbd>G</kbd> to carry it, and scroll the wheel to push it away / pull it closer</li>'+
 '<li>Camera <b>TIMER</b> button: click to cycle Off / 3s / 5s / 10s. With a timer on, PHOTO counts down (click PHOTO again to cancel)</li></ul>'+
-'<p style="color:#bbb;font-size:14px">Tip: the camera you carry with G follows a little behind your aim. Turn that off with Held camera delay in the main menu.</p>';
+'<p style="color:#bbb;font-size:14px">Tip: the camera you carry with G follows a little behind your aim (not while you walk forward with W). Turn that off with Held camera delay in the main menu.</p>';
 hwp.appendChild(hw);back(hwp)}
 {back(rpp);const who=document.createElement('div');who.className='pmmsg';rpp.appendChild(who);upds.push(()=>{who.textContent=modT?modT.name:''});
 REPORT_REASONS.forEach(t=>btn(rpp,()=>modAct('report',t),()=>[t,'#b45309']));
