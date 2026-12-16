@@ -48,6 +48,12 @@ body.banned #pcmenu{display:none !important} /* banned accounts get no menu */
 .pmb{display:block;width:100%;margin:7px 0;padding:12px;border:0;border-radius:12px;font:20px 'Press Start 2P', Pixelify, WebTag, sans-serif;cursor:pointer}
 .pmb:hover{outline:3px solid #fff}
 #pcmenu small{display:block;margin-top:10px;font-size:13px;color:#bbb;line-height:1.5}
+#pmhow{text-align:left;font:16px Pixelify,'Press Start 2P',WebTag,sans-serif;color:#fff;line-height:1.55;margin:6px 0}
+#pmhow h3{margin:16px 0 6px;font:inherit;font-size:19px;color:#ffd54a;letter-spacing:1px}
+#pmhow p{margin:6px 0}
+#pmhow ul{margin:4px 0 4px;padding-left:20px}#pmhow li{margin:4px 0}
+#pmhow kbd{display:inline-block;padding:0 6px;border-radius:6px;background:#fff;color:#000;font:inherit;font-size:14px;line-height:1.35;margin:0 1px}
+#pmhow .mode{color:#7dd3fc}
 #chatbox{display:none;position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:60;width:min(620px,92vw);gap:8px;align-items:center;background:rgba(0,0,0,.85);border:3px solid #f59e0b;border-radius:14px;padding:10px 12px}
 #chatbox input{flex:1;min-width:0;background:#111;color:#fff;border:0;border-radius:8px;padding:10px;font:14px 'Press Start 2P', Pixelify, WebTag, sans-serif;outline:none}
 #chatbox span{color:#aaa;font:11px 'Press Start 2P', Pixelify, WebTag, sans-serif}
@@ -2727,10 +2733,27 @@ addEventListener('mouseup',e=>btn[e.button]=false);
 $('help').addEventListener('click',()=>renderer.domElement.requestPointerLock());
 let hasPlayed=false;document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===renderer.domElement;if(locked){hasPlayed=true;document.body.classList.add('played');document.body.classList.remove('menu');try{gal.style.display='none'}catch(e){}}else if(hasPlayed)document.body.classList.add('menu');$('help').style.display=locked?'none':'flex'});
 $('msg').innerHTML='<b>WEB TAG</b><br><b>WASD</b> move &middot; <b>Arrow keys</b> rotate camera &middot; <b>Space</b> jump &middot; <b>Q / E</b> hold + mouse = left / right arm<br>Space by a wall = wall jump &middot; Q / E + push on ground/walls = arm move &middot; flick into a wall = bounce<br><b>P / V</b> third-person view<br><b>VR:</b> open this page in your headset browser and tap <b>ENTER VR</b>.<br>The lobby host can switch Casual / Tag in the lobby box.<br>';document.body.classList.remove('loading');
+// PC camera smoothing: the mouse / arrow keys move a TARGET look direction and the real camera eases toward it,
+// so turning has a little bit of delay. Off for touch + VR. Menu > Camera smoothing turns it off.
+const LAG={on:(()=>{try{return localStorage.getItem('monkeCamLag')!=='0'}catch(e){return true}})(),tau:0.08,ty:0,tp:0,ly:0,lp:0,init:false};
+const lagActive=()=>LAG.on&&!document.body.classList.contains('touch')&&!renderer.xr.isPresenting;
+const lagSet=v=>{LAG.on=!!v;LAG.init=false;try{localStorage.setItem('monkeCamLag',LAG.on?'1':'0')}catch(e){}};
+function lagSync(){if(!LAG.init||P.yaw!==LAG.ly||P.pitch!==LAG.lp){LAG.ty=P.yaw;LAG.tp=P.pitch;LAG.init=true}} // something else moved the camera (respawn, view toggle): follow it
+function lagStep(dt){
+  if(!lagActive())return;
+  lagSync();
+  const a=1-Math.exp(-dt/LAG.tau);
+  P.yaw+=(LAG.ty-P.yaw)*a;P.pitch+=(LAG.tp-P.pitch)*a;
+  if(Math.abs(LAG.ty-P.yaw)<1e-4)P.yaw=LAG.ty;
+  if(Math.abs(LAG.tp-P.pitch)<1e-4)P.pitch=LAG.tp;
+  LAG.ly=P.yaw;LAG.lp=P.pitch;
+}
 addEventListener('mousemove',e=>{
   if(!locked)return;
   const act=[btn[0]||key.KeyQ,btn[2]||key.KeyE];
-  if(!act[0]&&!act[1]){P.yaw-=e.movementX*LOOK;if(P.third)P.pitch=0;else P.pitch=Math.max(-1.4,Math.min(1.4,P.pitch-e.movementY*LOOK));return}
+  if(!act[0]&&!act[1]){
+    if(lagActive()){lagSync();LAG.ty-=e.movementX*LOOK;LAG.tp=P.third?0:Math.max(-1.4,Math.min(1.4,LAG.tp-e.movementY*LOOK));return}
+    P.yaw-=e.movementX*LOOK;if(P.third)P.pitch=0;else P.pitch=Math.max(-1.4,Math.min(1.4,P.pitch-e.movementY*LOOK));return}
   const sens=SENS*(pepMove?PEPPC.ARM:1); // Pepper: faster arms from the mouse so flicks hit harder
   for(let k=0;k<2;k++)if(act[k]){
     P.a[k]=Math.max(-1.4,Math.min(1.6,P.a[k]-e.movementY*sens));
@@ -2875,7 +2898,9 @@ function stepPlayer(dt){
   }
   const kx=(key.ArrowRight?1:0)-(key.ArrowLeft?1:0),ky=(key.ArrowDown?1:0)-(key.ArrowUp?1:0);
   // Arrow keys rotate the PC camera; they do not teleport or reset the player.
-  P.yaw-=kx*2*dt;P.pitch=P.third?0:Math.max(-1.4,Math.min(1.4,P.pitch-ky*2*dt))
+  if(lagActive()){lagSync();LAG.ty-=kx*2*dt;LAG.tp=P.third?0:Math.max(-1.4,Math.min(1.4,LAG.tp-ky*2*dt))}
+  else{P.yaw-=kx*2*dt;P.pitch=P.third?0:Math.max(-1.4,Math.min(1.4,P.pitch-ky*2*dt))}
+  lagStep(dt);
   for(let k=0;k<2;k++)if(act[k]){
     P.a[k]=Math.max(-1.4,Math.min(1.6,P.a[k]+ky*5*dt));
     P.b[k]=Math.max(-0.3,Math.min(1.5,P.b[k]+kx*5*dt*(k?1:-1)));
@@ -3863,7 +3888,9 @@ addEventListener('mousedown',e=>{ // desktop click while aiming at a Mute button
 let camTick=()=>{},camBring=()=>{},stopCapture=async()=>{};
 {
 const HX=.345,CS=VS; // HX = handle distance from the centre (D-loops of the camera model)
-const cst={mode:0,orientation:0,firstPerson:false,fov:70,rec:false};
+const cst={mode:0,orientation:0,firstPerson:false,fov:70,rec:false,timer:0}; // timer = photo countdown seconds (0 = off)
+const cd={t:0,last:0}; // running photo countdown
+const cdEl=document.createElement('div');cdEl.style.cssText="position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:45;display:none;pointer-events:none;font:bold 140px Pixelify,'Press Start 2P',WebTag,sans-serif;color:#fff;text-shadow:0 0 12px #000,0 0 4px #000,6px 6px 0 #000";document.body.appendChild(cdEl);
 const A=V(),B=V(),X=V(),Y=V(),Z=V(),U1=V(),U2=V(),TS=V(),Q=new THREE.Quaternion(),MM=new THREE.Matrix4();
 const r2=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true,powerPreference:'high-performance'});r2.setSize(960,540,false);
 
@@ -3886,7 +3913,7 @@ const cm=new THREE.Group();cm.scale.setScalar(CS);cm.visible=false;cm.userData.m
 // ---- camera model: embedded GLB (nodes: Body, Handle_L/R, Screen, InfoBar, Button_PHOTO/REC/MODE/FLIP/FOV-/FOV+) ----
 const LENS_Y=.002,LENS_Z=-.12,SELFIE_Z=.04; // where the in-game camera sits relative to the model (lens is on the back, screen on the front)
 const BTN_TRAVEL=.0055;                     // how far a button sinks when pressed (model units)
-const BTN_DEFS=[['photo','PHOTO','#ffffff'],['rec','REC','#ff4646'],['mode','MODE','#78c8ff'],['first','1ST','#ffd25a'],['flip','FLIP','#ffd25a'],['fovm','FOV-','#96ffaa'],['fovp','FOV+','#96ffaa']];
+const BTN_DEFS=[['photo','PHOTO','#ffffff'],['timer','TIMER','#ffd25a'],['rec','REC','#ff4646'],['mode','MODE','#78c8ff'],['first','1ST','#ffd25a'],['flip','FLIP','#ffd25a'],['fovm','FOV-','#96ffaa'],['fovp','FOV+','#96ffaa']];
 let ready=false,flashM=null,info=null,hitObjs=[];
 const buttons=[];
 try{
@@ -3915,7 +3942,7 @@ try{
     for(const d of BTN_DEFS){
       if(!root.getObjectByName('Button_'+d[1])){const c=src.clone(true);c.name='Button_'+d[1];src.parent.add(c)}
     }
-    BTN_DEFS.forEach((d,i)=>{need('Button_'+d[1]).position.x=(i-(BTN_DEFS.length-1)/2)*.075});
+    BTN_DEFS.forEach((d,i)=>{need('Button_'+d[1]).position.x=(i-(BTN_DEFS.length-1)/2)*(.45/(BTN_DEFS.length-1))});
   }
   for(const d of BTN_DEFS){
     const b=need('Button_'+d[1]);
@@ -3935,9 +3962,9 @@ try{
 }catch(e){console.error('Camera model failed to load:',e)}
 let infoKey='';
 function ui(){
-  buttons.forEach(b=>{const u=b.userData,on=u.t>0||(u.id==='rec'&&cst.rec)||(u.id==='flip'&&cst.mode===2)||(u.id==='first'&&cst.firstPerson),txt=u.id==='rec'&&cst.rec?'STOP':u.txt,k=txt+on;
+  buttons.forEach(b=>{const u=b.userData,on=u.t>0||(u.id==='rec'&&cst.rec)||(u.id==='flip'&&cst.mode===2)||(u.id==='first'&&cst.firstPerson)||(u.id==='timer'&&cst.timer>0),txt=u.id==='rec'&&cst.rec?'STOP':u.id==='timer'&&cst.timer>0?cst.timer+'s':u.txt,k=txt+on;
     if(k!==u.k){u.k=k;b.draw(txt,on?(u.id==='rec'?'#d11a2a':'#2a9df4'):'#202632','#fff',u.ac)}});
-  const t=(cst.orientation===0?'HORIZONTAL':'VERTICAL')+'  '+(cst.firstPerson?'1ST':'CAM')+'  FOV '+Math.round(cst.fov)+'°'+(cst.rec?'   ● REC':'');
+  const t=(cst.orientation===0?'HORIZONTAL':'VERTICAL')+'  '+(cst.firstPerson?'1ST':'CAM')+'  FOV '+Math.round(cst.fov)+'°'+(cst.timer>0?'  TIMER '+cst.timer+'s':'')+(cst.rec?'   ● REC':'');
   if(t!==infoKey){infoKey=t;info.draw(t,'#10131a','#9ee7ff')}
 }
 
@@ -4004,10 +4031,16 @@ camBring=()=>{if(renderer.xr.isPresenting){rig.updateMatrixWorld(true);headPose(
 const pcLocked=()=>document.pointerLockElement===renderer.domElement;
 addEventListener('keydown',e=>{
   if(renderer.xr.isPresenting||!pcLocked()||e.repeat||/^(INPUT|TEXTAREA)$/.test(e.target.tagName))return;
-  if(e.code==='KeyC'){if(pcOut){pcOut=false;stopCapture()}else camBring()}
+  if(e.code==='KeyC'){if(pcOut){pcOut=false;cdCancel();stopCapture()}else camBring()}
   if(e.code==='KeyG')pcG=true;
 });
 addEventListener('keyup',e=>{if(e.code==='KeyG')pcG=false});
+addEventListener('wheel',e=>{ // holding G + scroll wheel: scroll up pushes the camera away, scroll down pulls it closer
+  if(renderer.xr.isPresenting||!pcLocked()||!pcOut||!pcG||!pcCarry)return;
+  e.preventDefault();
+  const d=e.deltaMode===1?e.deltaY*33:e.deltaMode===2?e.deltaY*400:e.deltaY;
+  pcCarry=Math.max(.4,Math.min(10,pcCarry-d*.0035));
+},{passive:false,capture:true});
 addEventListener('mousedown',e=>{ // capture phase: a click on a camera button doesn't also reach the game
   if(e.button!==0||renderer.xr.isPresenting||!pcLocked()||!pcOut||!pcHit)return;
   e.stopImmediatePropagation();pcDown=true;
@@ -4042,11 +4075,11 @@ let camFails=0,camSkipUntil=0;
 renderer.xr.addEventListener('sessionstart',()=>{camSkipUntil=performance.now()+1500;camFails=0}); // let the headset settle before the camera screen starts drawing
 function renderCam(){
   if(camFails>=3)return; // camera screen kept failing: stop drawing it instead of breaking the VR view
-  const hv0=hudPlane.visible,mv0=menuG.visible,lv0=lasers.map(l=>l.visible),tv0=P.tag?P.tag.visible:false,sh0=selfHeadHidden;
+  const hv0=hudPlane.visible,mv0=menuG.visible,lv0=lasers.map(l=>l.visible),tv0=P.tag?P.tag.visible:false,sh0=selfHeadHidden,cv0=cm.visible;
   try{renderCamInner()}
   catch(e){camFails++;console.error('renderCam failed ('+camFails+'/3)',e);try{reportErr('camera screen',e)}catch(_){}}
   finally{ // always put everything back, even if drawing the camera screen threw halfway
-    cm.visible=renderer.xr.isPresenting;menuG.visible=mv0;hudPlane.visible=hv0;lasers.forEach((l,i)=>l.visible=lv0[i]);
+    cm.visible=cv0;menuG.visible=mv0;hudPlane.visible=hv0;lasers.forEach((l,i)=>l.visible=lv0[i]);
     if(P.tag)P.tag.visible=tv0;
     try{chatPass(false)}catch(_){}
     try{setSelfHead(sh0)}catch(_){}
@@ -4087,6 +4120,7 @@ function renderCamInner(){
   pc.fillStyle='#000';pc.fillRect(0,0,960,540);
   if(cst.orientation===0)pc.drawImage(cv2,0,0,960,540);
   else{const pw=540*9/16;pc.drawImage(cv2,(960-pw)/2,0,pw,540)}
+  if(cd.t>0){pc.fillStyle='rgba(0,0,0,.35)';pc.fillRect(0,0,960,540);pc.fillStyle='#fff';pc.font='bold 280px sans-serif';pc.textAlign='center';pc.textBaseline='middle';pc.fillText(String(Math.ceil(cd.t)),480,290)}
   if(hideHead)setSelfHead(false);
   headLine.visible=lineWas;cm.visible=true;menuG.visible=mv;hudPlane.visible=hv;lasers.forEach((l,i)=>l.visible=lv[i]);
   tex.needsUpdate=true;
@@ -4114,17 +4148,19 @@ const title=document.createElement('div');title.id='pmtitle';pm.appendChild(titl
 const pages={},upds=[];
 const mk=n=>{const d=document.createElement('div');pages[n]=d;pm.appendChild(d);return d};
 const refresh=()=>upds.forEach(u=>u());
-const show=n=>{if(n==='mocap'&&!isOwner())n='main';Object.entries(pages).forEach(([k,d])=>d.style.display=k===n?'block':'none');title.textContent={main:'MENU',cos:'COSMETICS',names:'NAMES AND CODES',mocap:'MOCAP',chat:'CHAT',modes:'GAME MODE',player:'REPORT'}[n];if(n==='chat')setTimeout(()=>chIn.focus(),0);if(n==='names'){const t=document.getElementById('tabNames');if(t)t.click()}refresh()};
+const show=n=>{if(n==='mocap'&&!isOwner())n='main';Object.entries(pages).forEach(([k,d])=>d.style.display=k===n?'block':'none');title.textContent={main:'MENU',cos:'COSMETICS',names:'NAMES AND CODES',mocap:'MOCAP',chat:'CHAT',modes:'GAME MODE',player:'REPORT',howto:'HOW TO PLAY'}[n];if(n==='chat')setTimeout(()=>chIn.focus(),0);if(n==='names'){const t=document.getElementById('tabNames');if(t)t.click()}refresh()};
 const btn=(pg,fn,upd)=>{const b=document.createElement('button');b.className='pmb';b.onclick=()=>{fn();refresh()};pg.appendChild(b);upds.push(()=>{const r=upd();b.textContent=r[0];b.style.background=r[1];b.style.color=r[2]||'#fff';b.style.opacity=r[3]?.45:1});return b};
 const onoff=(v,t,x)=>[t+': '+(v?'ON':'OFF')+(x||''),v?'#3ecf6a':'#d9534f',v?'#000':'#fff'];
 const resume=()=>renderer.domElement.requestPointerLock();
-const main=mk('main'),cp=mk('cos'),np=mk('names'),mp=mk('mocap'),chp=mk('chat'),mdp=mk('modes'),rpp=mk('player');
+const main=mk('main'),cp=mk('cos'),np=mk('names'),mp=mk('mocap'),chp=mk('chat'),mdp=mk('modes'),rpp=mk('player'),hwp=mk('howto');
 pcShow=show;
 const back=pg=>btn(pg,()=>show('main'),()=>['< Back','#555']);
+btn(main,()=>show('howto'),()=>['How to play  >','#16a34a']);
 btn(main,()=>setMic(!micOn),()=>onoff(micOn,'Mic',micOn&&micOK===false?' (no mic)':''));
 btn(main,()=>setHear(!hearOn),()=>onoff(hearOn,'Hear others'));
 btn(main,()=>{setSfx(!sfxOn);if(sfxOn)sfxClick()},()=>onoff(sfxOn,'Sounds'));
 btn(main,()=>{if(!isHost())return;show('modes')},()=>['Game mode: '+modeName()+(isHost()?'  >':'')+(isHost()?(modeLeft()?'  ('+fmtT(modeLeft())+')':''):' (host only)'),isHost()&&!modeLeft()?'#b45309':'#444']);
+btn(main,()=>lagSet(!LAG.on),()=>onoff(LAG.on,'Camera smoothing'));
 btn(main,()=>{camBring();resume()},()=>['Bring camera to me','#8b5cf6']);
 btn(main,()=>show('cos'),()=>['Cosmetics  >','#db2777']);
 btn(main,()=>show('names'),()=>['Names and codes  >','#7c3aed']);
@@ -4133,8 +4169,31 @@ if(window.__fs)btn(main,()=>window.__fs.toggle(),()=>[window.__fs.is()?'Exit ful
 btn(main,()=>show('chat'),()=>['\u{1F4AC} Chat  >','#f59e0b','#000',amBanned()]);
 gb.className='pmb';gb.style.background='#2a9df4';gb.style.color='#fff';main.appendChild(gb);
 btn(main,resume,()=>['Resume','#444']);
-const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat, C camera (click its buttons, hold G to move it). Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
+const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat, C camera (click its buttons, hold G to move it, G + scroll wheel = farther / closer). Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
 back(mdp);
+{back(hwp);const hw=document.createElement('div');hw.id='pmhow';hw.innerHTML=
+'<h3>THE GOAL</h3><p>Web Tag is a Gorilla-Tag-style game. You swing your arms to push off the ground and walls, and you play tag against other players. The lobby host picks the game mode.</p>'+
+'<h3>MOVING</h3><ul>'+
+'<li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</li>'+
+'<li><kbd>Space</kbd> jump &middot; press it next to a wall to wall jump</li>'+
+'<li><b>Mouse</b> look around &middot; <kbd>Arrow keys</kbd> also turn the camera</li>'+
+'<li><kbd>P</kbd> or <kbd>V</kbd> switch first / third person</li></ul>'+
+'<h3>ARMS</h3><ul>'+
+'<li>Hold <kbd>Q</kbd> (left arm) or <kbd>E</kbd> (right arm), or hold the left / right mouse button, then move the mouse to swing that arm</li>'+
+'<li>Push off the ground or a wall with a swinging arm to launch yourself</li>'+
+'<li>Flick an arm into a wall to bounce off it</li></ul>'+
+'<h3>TAGGING</h3><p>You tag someone by touching them with your body or your hands.</p><ul>'+
+'<li><span class="mode">CASUAL</span> free play, no rules</li>'+
+'<li><span class="mode">INFECTION</span> with 1-3 players it is classic tag (avoid whoever is IT). With 4 or more it becomes infection: tagged players join the chasers</li>'+
+'<li><span class="mode">FREEZE TAG</span> needs 3+ players. If you get tagged you freeze in place until a free runner tags you to unfreeze you</li></ul>'+
+'<p>The host changes the mode in Menu &gt; Game mode.</p>'+
+'<h3>OTHER KEYS</h3><ul>'+
+'<li><kbd>M</kbd> open this menu (click the game to jump back in)</li>'+
+'<li><kbd>Enter</kbd> or <kbd>/</kbd> chat</li>'+
+'<li><kbd>C</kbd> bring your camera to you &middot; aim at it and hold <kbd>G</kbd> to carry it, and scroll the wheel to push it away / pull it closer</li>'+
+'<li>Camera <b>TIMER</b> button: click to cycle Off / 3s / 5s / 10s. With a timer on, PHOTO counts down (click PHOTO again to cancel)</li></ul>'+
+'<p style="color:#bbb;font-size:14px">Tip: if the camera feels floaty, turn off Camera smoothing in the main menu.</p>';
+hwp.appendChild(hw);back(hwp)}
 {back(rpp);const who=document.createElement('div');who.className='pmmsg';rpp.appendChild(who);upds.push(()=>{who.textContent=modT?modT.name:''});
 REPORT_REASONS.forEach(t=>btn(rpp,()=>modAct('report',t),()=>[t,'#b45309']));
 const why=document.createElement('input');why.maxLength=REPORT_MAX;why.placeholder='What happened?';why.style.cssText='width:100%;box-sizing:border-box;padding:10px;margin:8px 0';rpp.appendChild(why);
@@ -4231,6 +4290,17 @@ dbp.then(async db=>{
   all.filter(f=>f&&f.blob&&f.name).sort((a,b)=>a.t-b.t).forEach(f=>addItem(f.blob,f.name));updNote();
 });
 let flash=0;
+function cdBeep(hi){if(!sfxOK())return;sfxTone(audioCtx.currentTime,'square',hi?1500:900,hi?1500:900,0.09,0.25)}
+function cdShow(){const n=cd.t>0?String(Math.ceil(cd.t)):'';if(cdEl.textContent!==n)cdEl.textContent=n;const d=n&&!renderer.xr.isPresenting?'block':'none';if(cdEl.style.display!==d)cdEl.style.display=d}
+function cdStart(){cd.t=cst.timer;cd.last=Math.ceil(cd.t);cdBeep(false);cdShow()}
+function cdCancel(){cd.t=0;cdShow()}
+function cdTick(dt){
+  if(cd.t<=0)return;
+  cd.t-=dt;
+  if(cd.t<=0){cd.t=0;cdShow();photo();return}
+  const n=Math.ceil(cd.t);if(n!==cd.last){cd.last=n;cdBeep(n<=1)}
+  cdShow();
+}
 function photo(){
   renderCam();flash=.18;
   cv2.toBlob(b=>{if(b)saveFile(b,'webtag-photo-'+Date.now()+'.jpg')},'image/jpeg',.92);
@@ -4312,7 +4382,9 @@ function toggleRec(){
 }
 stopCapture=()=>{if(cst.rec)toggleRec();return saving};
 function press(id){
-  if(id==='photo')photo();else if(id==='rec')toggleRec();
+  if(id==='photo'){if(cd.t>0)cdCancel();else if(cst.timer>0)cdStart();else photo()} // photo while counting down = cancel
+  else if(id==='timer'){const T=[0,3,5,10];cdCancel();cst.timer=T[(T.indexOf(cst.timer)+1)%T.length]}
+  else if(id==='rec')toggleRec();
   else if(id==='mode'){if(cst.rec)return;cst.orientation=1-cst.orientation;setCameraOrientation()}
   else if(id==='first')cst.firstPerson=!cst.firstPerson;
   else if(id==='flip')cst.mode=cst.mode===2?0:2;
@@ -4363,6 +4435,7 @@ function camFrame(dt,from){
     u.p+=((u.dn?1:0)-u.p)*Math.min(1,dt*28); // quick spring toward pressed / released
     bt.position.copy(u.rest).addScaledVector(u.dir,-BTN_TRAVEL*u.p);
   });
+  cdTick(dt);
   if(flash>0){flash-=dt;flashM.visible=true;flashM.material.opacity=Math.max(flash/.18,0);if(flash<=0)flashM.visible=false}
   ui();
   // camera screen at ~24fps, only when it's nearby or recording
