@@ -3860,7 +3860,7 @@ addEventListener('mousedown',e=>{ // desktop click while aiming at a Mute button
 // ---------- Camera rig (ported from Gorilla Cam Lab) ----------
 // Grab with GRIP next to a handle (both handles = two-hand hold). Let go and it floats like a tripod.
 // Buttons are pressed with the hand LASER + TRIGGER, same as the menu. While holding: right stick up/down = FOV. Photos only come from the PHOTO button on the camera (point the free hand's laser at it and press trigger).
-let camTick=()=>{},camBring=()=>{};
+let camTick=()=>{},camBring=()=>{},stopCapture=async()=>{};
 {
 const HX=.345,CS=VS; // HX = handle distance from the centre (D-loops of the camera model)
 const cst={mode:0,orientation:0,firstPerson:false,fov:70,rec:false};
@@ -3989,7 +3989,49 @@ function placeCam(){
   cm.lookAt(cm.position.x-B.x,cm.position.y,cm.position.z-B.z); // screen faces you, lens faces away
   cm.updateMatrixWorld(true);hs.forEach(h=>h.hold=null);
 }
-camBring=()=>{rig.updateMatrixWorld(true);headPose();placeCam()};
+// PC: C (or Menu > Bring camera to me) takes the camera out. A line from your head points where you look:
+// click a button to press it (hold on FOV), hold G to carry the camera, C again puts it away.
+let pcOut=false,pcHit=null,pcCarry=0,pcDown=false,pcG=false,wasXr=false;
+const pcO=V(),pcD=V(),pcE=new THREE.Euler(),pcRay=new THREE.Raycaster();pcRay.far=4;
+const headLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(),V(0,0,-1)]),new THREE.LineBasicMaterial({color:0xffd54a,fog:false}));
+headLine.visible=false;headLine.frustumCulled=false;headLine.userData.noMocap=true;scene.add(headLine);
+function pcAim(){ // where your head is and where it points
+  P.g.rig.head.updateWorldMatrix(true,false);P.g.rig.head.getWorldPosition(pcO);pcO.add(_eyeV.copy(EYE_OFF).applyQuaternion(P.g.group.quaternion).multiplyScalar(SIZE));
+  pcD.set(0,0,-1).applyEuler(pcE.set(P.pitch,P.yaw,0,'YXZ'));
+}
+function pcPlace(){pcAim();hp.copy(pcO);hq.setFromEuler(pcE.set(0,P.yaw,0,'YXZ'));placeCam();pcOut=true}
+camBring=()=>{if(renderer.xr.isPresenting){rig.updateMatrixWorld(true);headPose();placeCam()}else if(ready)pcPlace()};
+const pcLocked=()=>document.pointerLockElement===renderer.domElement;
+addEventListener('keydown',e=>{
+  if(renderer.xr.isPresenting||!pcLocked()||e.repeat||/^(INPUT|TEXTAREA)$/.test(e.target.tagName))return;
+  if(e.code==='KeyC'){if(pcOut){pcOut=false;stopCapture()}else camBring()}
+  if(e.code==='KeyG')pcG=true;
+});
+addEventListener('keyup',e=>{if(e.code==='KeyG')pcG=false});
+addEventListener('mousedown',e=>{ // capture phase: a click on a camera button doesn't also reach the game
+  if(e.button!==0||renderer.xr.isPresenting||!pcLocked()||!pcOut||!pcHit)return;
+  e.stopImmediatePropagation();pcDown=true;
+  if(pcHit.id!=='fovm'&&pcHit.id!=='fovp'){press(pcHit.id);pcHit.dip=.1}
+},true);
+addEventListener('mouseup',()=>{pcDown=false});
+function pcCamTick(dt){
+  cm.visible=pcOut;headLine.visible=false;pcHit=null;
+  if(!pcOut)return;
+  if(!pcLocked()){pcCarry=0;pcDown=false;pcG=false;camFrame(dt,pcO);return}
+  pcAim();cm.updateMatrixWorld(true);pcRay.set(pcO,pcD);
+  const hit=pcRay.intersectObjects(hitObjs,false)[0];
+  if(!pcG)pcCarry=0;else if(!pcCarry&&hit)pcCarry=Math.max(.6,hit.distance);
+  buttons.forEach(b=>b.userData.dn=false);
+  if(pcCarry){cm.position.copy(pcO).addScaledVector(pcD,pcCarry);cm.lookAt(pcO);cm.updateMatrixWorld(true)}
+  else if(hit&&hit.object.userData.id){
+    const u=hit.object.userData;pcHit=u;u.t=.12;
+    if(pcDown){u.dn=true;if(u.id==='fovm')cst.fov-=40*dt;if(u.id==='fovp')cst.fov+=40*dt}
+  }
+  // the line starts at your chin so you can see it in first person
+  const p=headLine.geometry.attributes.position,len=pcCarry||(hit?hit.distance:3);
+  p.setXYZ(0,pcO.x,pcO.y-.12*SIZE,pcO.z);p.setXYZ(1,pcO.x+pcD.x*len,pcO.y+pcD.y*len,pcO.z+pcD.z*len);p.needsUpdate=true;
+  headLine.visible=true;camFrame(dt,pcO);
+}
 
 /* ---- camera view / photo / record ---- */
 const c2=new THREE.PerspectiveCamera(70,16/9,XR_DEPTH_NEAR,500),qFlip=new THREE.Quaternion().setFromAxisAngle(V(0,1,0),Math.PI);chatCamRef=c2;
@@ -4018,13 +4060,14 @@ function renderCamInner(){
     // Position = head bone + the same EYE_OFF the flat-screen first-person view uses. Rotation = avatar yaw (left/right) + head pitch (up/down), same values that drive the body and head bone.
     P.g.rig.head.updateWorldMatrix(true,false);P.g.rig.head.getWorldPosition(c2.position);
     c2.position.add(_fpO.copy(EYE_OFF).applyQuaternion(P.g.group.quaternion).multiplyScalar(SIZE));
-    c2.quaternion.setFromEuler(_fpE.set(netHeadPitch,vrYaw,netHeadRoll,'YXZ'));
+    c2.quaternion.setFromEuler(renderer.xr.isPresenting?_fpE.set(netHeadPitch,vrYaw,netHeadRoll,'YXZ'):_fpE.set(P.pitch,P.yaw,0,'YXZ'));
     hideHead=true; // the camera sits inside the head, so hide the head + hat while this view is drawn
   }
   else{c2.position.copy(cm.localToWorld(A.set(0,LENS_Y,cst.mode===2?SELFIE_Z:LENS_Z)));c2.quaternion.copy(cm.quaternion);if(cst.mode===2)c2.quaternion.multiply(qFlip)}
   c2.fov=cst.fov;c2.aspect=cst.orientation===0?16/9:9/16;c2.updateProjectionMatrix();
   const hv=hudPlane.visible,mv=menuG.visible,lv=lasers.map(l=>l.visible);
   cm.visible=false;menuG.visible=false;hudPlane.visible=false;lasers.forEach(l=>l.visible=false);
+  const lineWas=headLine.visible;headLine.visible=false;
   if(hideHead)setSelfHead(true);
   const tagWas=P.tag?P.tag.visible:false;
   if(P.tag&&!cst.firstPerson)P.tag.visible=true; // your own name + chat bubbles show up in photos/clips (not in FIRST mode: there the camera is your own eyes)
@@ -4045,7 +4088,7 @@ function renderCamInner(){
   if(cst.orientation===0)pc.drawImage(cv2,0,0,960,540);
   else{const pw=540*9/16;pc.drawImage(cv2,(960-pw)/2,0,pw,540)}
   if(hideHead)setSelfHead(false);
-  cm.visible=true;menuG.visible=mv;hudPlane.visible=hv;lasers.forEach((l,i)=>l.visible=lv[i]);
+  headLine.visible=lineWas;cm.visible=true;menuG.visible=mv;hudPlane.visible=hv;lasers.forEach((l,i)=>l.visible=lv[i]);
   tex.needsUpdate=true;
 }
 /* captures list (page overlay) + save */
@@ -4090,7 +4133,7 @@ if(window.__fs)btn(main,()=>window.__fs.toggle(),()=>[window.__fs.is()?'Exit ful
 btn(main,()=>show('chat'),()=>['\u{1F4AC} Chat  >','#f59e0b','#000',amBanned()]);
 gb.className='pmb';gb.style.background='#2a9df4';gb.style.color='#fff';main.appendChild(gb);
 btn(main,resume,()=>['Resume','#444']);
-const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat. Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
+const hint=document.createElement('small');hint.innerHTML='WASD move, Space jump, Q / E + mouse = arms, R reset, P third person, T mic, M menu, Enter or / = chat, C camera (click its buttons, hold G to move it). Space by wall = wall jump, Q/E flick into wall = bounce';main.appendChild(hint);
 back(mdp);
 {back(rpp);const who=document.createElement('div');who.className='pmmsg';rpp.appendChild(who);upds.push(()=>{who.textContent=modT?modT.name:''});
 REPORT_REASONS.forEach(t=>btn(rpp,()=>modAct('report',t),()=>[t,'#b45309']));
@@ -4187,24 +4230,87 @@ dbp.then(async db=>{
   const all=await new Promise(res=>{try{const q=db.transaction('f').objectStore('f').getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>res([])}catch(e){res([])}});
   all.filter(f=>f&&f.blob&&f.name).sort((a,b)=>a.t-b.t).forEach(f=>addItem(f.blob,f.name));updNote();
 });
-let flash=0,mr=null,chunks=[];
+let flash=0;
 function photo(){
   renderCam();flash=.18;
   cv2.toBlob(b=>{if(b)saveFile(b,'webtag-photo-'+Date.now()+'.jpg')},'image/jpeg',.92);
 }
+// MP4: frames are encoded with WebCodecs and written as one normal MP4 with a full index when you press STOP, so the whole clip
+// plays (the browser's own MP4 recorder writes pieces that many players cut off after a few seconds). Old WebM recorder = fallback only.
+const REC_MAX_S=10*60; // the clip is held in memory, so it stops and saves itself after this long
+let mp4=null; // {lib, video, audio} once we know this browser can encode it
+(async()=>{try{
+  if(!window.VideoEncoder||!window.VideoFrame)return;
+  const lib=await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs');
+  let video=null,audio=null;
+  for(const codec of ['avc1.4d0028','avc1.42e028','avc1.42001f']){
+    const c={codec,width:960,height:540,bitrate:5e6,framerate:30,avc:{format:'avc'}};
+    if((await VideoEncoder.isConfigSupported(c)).supported&&(await VideoEncoder.isConfigSupported({...c,width:540,height:960})).supported){video=c;break}
+  }
+  if(window.AudioEncoder)for(const [codec,name] of [['mp4a.40.2','aac'],['opus','opus']]){
+    const c={codec,sampleRate:audioCtx.sampleRate,numberOfChannels:2,bitrate:128000};
+    if((await AudioEncoder.isConfigSupported(c)).supported){audio={cfg:c,name};break}
+  }
+  if(video)mp4={lib,video,audio};
+}catch(e){console.warn('MP4 recording unavailable',e)}})();
+function startMp4(){
+  const W=cv2.width,H=cv2.height,target=new mp4.lib.ArrayBufferTarget();
+  const mux=new mp4.lib.Muxer({target,fastStart:'in-memory',firstTimestampBehavior:'cross-track-offset',video:{codec:'avc',width:W,height:H},
+    ...(mp4.audio?{audio:{codec:mp4.audio.name,sampleRate:mp4.audio.cfg.sampleRate,numberOfChannels:2}}:{})});
+  let done=null,frames=0,lastKey=-1e9,lastTs=-1;const t0=performance.now();
+  const fail=e=>{console.error('recording',e);if(cst.rec)toggleRec()};
+  const venc=new VideoEncoder({output:(c,m)=>{const d=new Uint8Array(c.byteLength);c.copyTo(d);mux.addVideoChunkRaw(d,c.type,c.timestamp,c.duration??41667,m)},error:fail});venc.configure({...mp4.video,width:W,height:H});
+  let aenc=null,tap=null,src=null,mute=null;
+  if(mp4.audio){
+    aenc=new AudioEncoder({output:(c,m)=>mux.addAudioChunk(c,m),error:fail});aenc.configure(mp4.audio.cfg);
+    src=audioCtx.createMediaStreamSource(recDest.stream);tap=audioCtx.createScriptProcessor(4096,2,2);mute=audioCtx.createGain();mute.gain.value=0;
+    let a0=null;const lead=(audioCtx.currentTime);
+    tap.onaudioprocess=e=>{
+      if(done||aenc.state!=='configured')return;
+      const inp=e.inputBuffer,n=inp.length,data=new Float32Array(n*2);
+      data.set(inp.getChannelData(0),0);data.set(inp.getChannelData(inp.numberOfChannels>1?1:0),n);
+      if(a0===null)a0=e.playbackTime;
+      const ad=new AudioData({format:'f32-planar',sampleRate:inp.sampleRate,numberOfFrames:n,numberOfChannels:2,timestamp:Math.max(0,Math.round((e.playbackTime-a0)*1e6)),data});
+      aenc.encode(ad);ad.close();
+    };
+    src.connect(tap);tap.connect(mute);mute.connect(audioCtx.destination);
+  }
+  return{
+    frame(){
+      if(done||venc.state!=='configured')return;
+      const ms=performance.now()-t0;if(ms>REC_MAX_S*1000){toggleRec();return}
+      const ts=Math.round(ms*1000);if(ts<=lastTs||venc.encodeQueueSize>8)return;lastTs=ts;
+      const f=new VideoFrame(cv2,{timestamp:ts,duration:41667}),key=ts-lastKey>=2e6;if(key)lastKey=ts;
+      venc.encode(f,{keyFrame:key});f.close();frames++;
+    },
+    stop(){return done||(done=(async()=>{
+      try{if(tap){tap.onaudioprocess=null;src.disconnect();tap.disconnect();mute.disconnect()}}catch(e){}
+      try{if(venc.state==='configured')await venc.flush();if(aenc&&aenc.state==='configured')await aenc.flush()}catch(e){console.warn(e)}
+      if(!frames)return;
+      mux.finalize();saveFile(new Blob([target.buffer],{type:'video/mp4'}),'webtag-clip-'+Date.now()+'.mp4');
+    })().catch(e=>{console.error('could not save clip',e);chatLog('','Could not save that clip',true)}))}
+  };
+}
+function startWebm(){
+  const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
+  if(!mime)return null;
+  const chunks=[],rs=new MediaStream([...cv2.captureStream(30).getVideoTracks(),...recDest.stream.getAudioTracks()]);
+  const mr=new MediaRecorder(rs,{mimeType:mime,videoBitsPerSecond:5e6,audioBitsPerSecond:128000});
+  mr.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  const done=new Promise(res=>{mr.onstop=()=>{saveFile(new Blob(chunks,{type:'video/webm'}),'webtag-clip-'+Date.now()+'.webm');res()}});
+  mr.start(1000);chatLog('',"This browser can't make MP4s, saving WebM instead",true);
+  return{frame(){},stop(){if(mr.state!=='inactive')mr.stop();return done}};
+}
+let recorder=null,saving=Promise.resolve();
 function toggleRec(){
   if(!cst.rec){
-    const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
-    if(!mime)return;
-    chunks=[];if(audioCtx.state!=='running')audioCtx.resume().catch(()=>{});
+    if(audioCtx.state!=='running')audioCtx.resume().catch(()=>{});
     retryMic(); // if the mic isn't live yet, try now; once it connects it flows into the recording on its own
-    const rs=new MediaStream([...cv2.captureStream(30).getVideoTracks(),...recDest.stream.getAudioTracks()]);
-    mr=new MediaRecorder(rs,{mimeType:mime,videoBitsPerSecond:5e6,audioBitsPerSecond:128000});
-    mr.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
-    mr.onstop=()=>{const ty=mime.split(';')[0];saveFile(new Blob(chunks,{type:ty}),'webtag-clip-'+Date.now()+'.'+(ty.includes('mp4')?'mp4':'webm'))};
-    mr.start(1000);cst.rec=true;
-  }else{mr.stop();cst.rec=false}
+    try{recorder=mp4?startMp4():startWebm()}catch(e){console.warn('MP4 failed to start',e);recorder=startWebm()}
+    if(recorder)cst.rec=true;
+  }else{cst.rec=false;const r=recorder;recorder=null;if(r)saving=r.stop()}
 }
+stopCapture=()=>{if(cst.rec)toggleRec();return saving};
 function press(id){
   if(id==='photo')photo();else if(id==='rec')toggleRec();
   else if(id==='mode'){if(cst.rec)return;cst.orientation=1-cst.orientation;setCameraOrientation()}
@@ -4218,8 +4324,10 @@ const aim=[false,false],aimLen=[1,1];let camAcc=0;
 camTick=function(dt){
   const xr=renderer.xr.isPresenting;
   if(!ready){cm.visible=false;return} // camera model failed to load: do nothing
-  cm.visible=xr;
-  if(!xr){hs.forEach(h=>{h.hold=null});placed=false;if(cst.rec)toggleRec();return}
+  if(!xr){
+    if(wasXr){wasXr=false;pcOut=false;hs.forEach(h=>{h.hold=null});placed=false;stopCapture()}
+    pcCamTick(dt);return}
+  wasXr=true;pcOut=false;headLine.visible=false;cm.visible=true;
   rig.updateMatrixWorld(true);headPose();
   if(!placed){placeCam();placed=true}
   updateCam();
@@ -4245,6 +4353,9 @@ camTick=function(dt){
     }
   }
   for(let i=0;i<2;i++){lasers[i].visible=menuOpen||aim[i];if(!menuOpen&&aim[i])lasers[i].scale.z=aimLen[i]}
+  camFrame(dt,hp);
+};
+function camFrame(dt,from){
   cst.fov=Math.max(15,Math.min(120,cst.fov));
   buttons.forEach(bt=>{
     const u=bt.userData;if(u.t>0)u.t-=dt;
@@ -4256,8 +4367,8 @@ camTick=function(dt){
   ui();
   // camera screen at ~24fps, only when it's nearby or recording
   camAcc+=dt;
-  if(camAcc>=(cst.rec?1/24:1/12)&&performance.now()>camSkipUntil&&(cst.rec||cm.position.distanceTo(hp)<8)){camAcc=0;renderCam()}
-};
+  if(camAcc>=(cst.rec?1/24:1/12)&&performance.now()>camSkipUntil&&(cst.rec||cm.position.distanceTo(from)<8)){camAcc=0;renderCam();if(recorder)recorder.frame()}
+}
 }
 
 // ---------- hide YOUR OWN head + hat from YOUR camera ----------
@@ -4321,6 +4432,57 @@ function ensureCamMirror(camRenderer){
   mir.visible=false;mir.userData.noMocap=true; // only switched on while the camera draws
   scene.add(mir);camMirror=mir;return mir;
 }
+
+// ---------- auto update: when a new version is uploaded, warn, then reload ----------
+// Checks the page's version tag on the server once a minute. You get 10 minutes, then it reloads. In an infection or Freeze Tag
+// round it waits for the round to end, unless it's 3+ minutes past time and only one player is still untagged.
+const UPD_CHECK_MS=60000,UPD_WAIT_MS=10*60000,UPD_STALL_MS=3*60000;
+let verNow=null,verSeen=null,updAt=0,updGoing=false,updSaid=0,updShowUntil=0;
+async function checkVersion(){
+  if(updAt||!location.protocol.startsWith('http'))return;
+  try{
+    const r=await fetch(location.pathname+'?check='+Date.now(),{method:'HEAD',cache:'no-store'});
+    const v=r.ok&&(r.headers.get('etag')||r.headers.get('last-modified'));if(!v)return;
+    if(verNow===null){verNow=v;return}
+    if(v===verNow){verSeen=null;return}
+    if(v!==verSeen){verSeen=v;setTimeout(checkVersion,10000);return} // must see the same new version twice
+    updAt=performance.now()+UPD_WAIT_MS;
+  }catch(e){}
+}
+checkVersion();setInterval(checkVersion,UPD_CHECK_MS);
+const updBar=document.createElement('div');updBar.style.cssText='position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:100000;background:#000d;color:#ffd54a;border:3px solid #ffd54a;border-radius:12px;padding:10px 14px;font:14px sans-serif;text-align:center;display:none;max-width:92vw';
+const updTxt=document.createElement('div'),updBtn=document.createElement('button');updBtn.textContent='Refresh now';updBtn.style.cssText='margin-top:6px;padding:6px 12px';
+updBar.append(updTxt,updBtn);document.body.appendChild(updBar);
+['click','mousedown','mouseup','pointerdown','touchstart'].forEach(ev=>updBar.addEventListener(ev,e=>e.stopPropagation()));
+const updCv=document.createElement('canvas');updCv.width=640;updCv.height=100;
+const updTex=new THREE.CanvasTexture(updCv);updTex.colorSpace=THREE.SRGBColorSpace;
+const updPlane=new THREE.Mesh(new THREE.PlaneGeometry(0.64,0.1),new THREE.MeshBasicMaterial({map:updTex,transparent:true,depthTest:false,fog:false}));
+updPlane.position.set(0,0.19,-1.2);updPlane.renderOrder=22;updPlane.visible=false;cam.add(updPlane);
+function updDraw(t){const x=updCv.getContext('2d');x.clearRect(0,0,640,100);x.fillStyle='rgba(0,0,0,.85)';x.fillRect(0,0,640,100);x.fillStyle='#ffd54a';x.font='30px "Press Start 2P", Pixelify, WebTag, sans-serif';x.textAlign='center';x.fillText(t,320,62,610);updTex.needsUpdate=true}
+async function updReload(){
+  if(updGoing)return;updGoing=true;
+  try{await Promise.race([stopCapture(),new Promise(r=>setTimeout(r,8000))])}catch(e){} // save a clip that is still recording
+  setTimeout(()=>location.replace(location.pathname+'?v='+Date.now()+location.hash),600);
+}
+updBtn.onclick=updReload;
+setInterval(()=>{
+  if(!updAt||updGoing)return;
+  const now=performance.now(),left=updAt-now;
+  const inRound=!!net&&game.phase==='play'&&(game.mode==='freeze'||(game.mode==='tag'&&game.ls)); // casual and 1-3 player tag have no round end
+  let text;
+  if(left>0)text='Update! Refresh in '+fmtT(Math.ceil(left/1000));
+  else{
+    const untagged=allIds().filter(id=>!game.tagged.has(id)&&!game.eliminated.has(id)&&!game.frozen.has(id)).length;
+    if(!inRound||(-left>UPD_STALL_MS&&untagged<=1)){updReload();return}
+    text='Update! Refreshing after this round';
+  }
+  updBar.style.display='block';updTxt.textContent=text;
+  // in the headset: show it for a few seconds when found, at 5 min, 1 min, the last 10s and when waiting on a round
+  const step=left>5*60000?1:left>60000?2:left>10000?3:left>0?4:5;
+  if(step!==updSaid){updSaid=step;updShowUntil=now+10000;chatLog('',text+(step===1?' (or refresh yourself)':''),true)}
+  updPlane.visible=renderer.xr.isPresenting&&(now<updShowUntil||step===4);
+  if(updPlane.visible)updDraw(text);
+},250);
 
 // on-screen error report (so a broken frame is visible instead of silently freezing part of the game)
 const errBox=document.createElement('div');errBox.style.cssText='position:fixed;left:8px;bottom:8px;max-width:70vw;z-index:99999;background:#400c;color:#ffb0b0;font:12px monospace;padding:6px 10px;border-radius:6px;white-space:pre-wrap;display:none;pointer-events:auto';
